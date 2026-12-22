@@ -6,9 +6,6 @@
 export const COMMON = /* glsl */ `
 uniform float uCausticTime;
 uniform sampler2D uCaustics;
-uniform vec3 uFogTop;
-uniform vec3 uFogDeep;
-uniform float uFogDensity;
 uniform vec3 uSunDir;
 uniform float uTankHeight;
 
@@ -27,23 +24,42 @@ float caustic(vec3 wp) {
     return (min(a, b) * 1.6 + a * b * 0.6) * mix(0.55, 1.0, depth);
 }
 
-// Fog colour depends only on the view ray's elevation, so everything that fades into the
-// distance in one direction reaches the same colour as the backdrop behind it: no seams.
+// Fog is computed per vertex (FOG_VERT) and only mixed in here: per-fragment fog was a
+// large share of the frame on software rasterisers.
+varying vec3 vFogCol;
+varying float vFogF;
+
+vec3 applyFog(vec3 col) {
+    return mix(col, vFogCol, vFogF);
+}
+`;
+
+// Vertex-stage fog. The colour depends only on the view ray's elevation, so everything
+// that fades into the distance in one direction reaches the same colour as the backdrop
+// behind it: no seams where planes end.
+export const FOG_VERT = /* glsl */ `
+uniform vec3 uFogTop;
+uniform vec3 uFogDeep;
+uniform float uFogDensity;
+varying vec3 vFogCol;
+varying float vFogF;
+
 vec3 fogColour(vec3 wp) {
     vec3 dir = normalize(wp - cameraPosition);
     return mix(uFogDeep, uFogTop, smoothstep(-0.18, 0.32, dir.y));
 }
 
-vec3 applyFog(vec3 col, vec3 wp, float dist) {
-    float d = uFogDensity * dist;
-    float f = 1.0 - exp(-d * d);
-    return mix(col, fogColour(wp), clamp(f, 0.0, 1.0));
+void fogVarying(vec3 wp, float densityScale) {
+    float d = uFogDensity * densityScale * distance(cameraPosition, wp);
+    vFogF = clamp(1.0 - exp(-d * d), 0.0, 1.0);
+    vFogCol = fogColour(wp);
 }
 `;
 
 // ---------------------------------------------------------------- fish
 
 export const FISH_VERT = /* glsl */ `
+${FOG_VERT}
 attribute float aFlex;
 attribute float aFin;
 attribute float aPhase;
@@ -58,7 +74,6 @@ varying vec2 vUv;
 varying vec3 vNormalW;
 varying vec3 vWorld;
 varying float vFin;
-varying float vDist;
 varying float vTint;
 
 void main() {
@@ -81,64 +96,55 @@ void main() {
     vUv = uv;
     vFin = aFin;
     vTint = aTint;
-    vDist = distance(cameraPosition, world.xyz);
+    fogVarying(world.xyz, 1.0);
     gl_Position = projectionMatrix * viewMatrix * world;
 }
 `;
 
-const PATTERNS = {
-    // A glowing lateral line from gill to tail base.
-    stripe: `
-        float s = smoothstep(0.07, 0.015, abs(uv.y - 0.56)) * smoothstep(0.08, 0.22, uv.x) * smoothstep(0.82, 0.62, uv.x);
-        col = mix(col, uAccent, s);
-        glow += s * 0.55;
-    `,
-    // Pale spots scattered over the back, a few of them glowing.
-    spots: `
-        vec2 g = vec2(uv.x * 10.0, uv.y * 6.0);
-        vec2 c = fract(g) - 0.5;
-        float id = hash12(floor(g) + 3.1);
-        float spot = smoothstep(0.3, 0.16, length(c)) * step(0.4, id) * step(0.42, uv.y);
-        col = mix(col, uAccent, spot);
-        glow += spot * step(0.82, id) * 0.8;
-    `,
-    // Broad dark vertical bands.
-    bands: `
-        float b = smoothstep(0.05, 0.0, abs(fract(uv.x * 3.2 + 0.15) - 0.5) - 0.16);
-        col = mix(col, uAccent, b * 0.85);
-    `,
-    // Chevrons pointing forward along the back.
-    chevron: `
-        float c = fract(uv.x * 7.0 + abs(uv.y - 0.5) * 2.6);
-        float mark = smoothstep(0.32, 0.22, c) * smoothstep(0.38, 0.6, uv.y) * smoothstep(0.85, 0.65, uv.x);
-        col = mix(col, uAccent, mark);
-    `,
-    // A slow shimmer of colour running down a long body.
-    gradient: `
-        float wave = 0.5 + 0.5 * sin(uv.x * 9.0 - uCausticTime * 0.8);
-        col = mix(col, uAccent, wave * smoothstep(0.4, 0.75, uv.y) * 0.6);
-        glow += wave * 0.12;
-    `,
-};
-
-export function fishFrag(pattern) {
-    return /* glsl */ `
+// Skin patterns, chosen per species by uPattern (PATTERN_CODE in species.js). One shared
+// program for every species: fewer programs to compile, and on software GL fewer to JIT.
+export const FISH_FRAG = /* glsl */ `
 ${COMMON}
 uniform vec3 uBase;
 uniform vec3 uAccent;
 uniform vec3 uBelly;
+uniform float uPattern;
 varying vec2 vUv;
 varying vec3 vNormalW;
 varying vec3 vWorld;
 varying float vFin;
-varying float vDist;
 varying float vTint;
 
 void main() {
     vec2 uv = vUv;
     vec3 col = mix(uBelly, uBase, smoothstep(0.3, 0.62, uv.y));
     float glow = 0.0;
-    ${PATTERNS[pattern]}
+    if (uPattern < 0.5) {
+        // stripe: a glowing lateral line from gill to tail base
+        float s = smoothstep(0.07, 0.015, abs(uv.y - 0.56)) * smoothstep(0.08, 0.22, uv.x) * smoothstep(0.82, 0.62, uv.x);
+        col = mix(col, uAccent, s);
+        glow += s * 0.55;
+    } else if (uPattern < 1.5) {
+        // spots: pale spots over the back, a few of them glowing
+        vec2 g = vec2(uv.x * 10.0, uv.y * 6.0);
+        float id = hash12(floor(g) + 3.1);
+        float spot = smoothstep(0.3, 0.16, length(fract(g) - 0.5)) * step(0.4, id) * step(0.42, uv.y);
+        col = mix(col, uAccent, spot);
+        glow += spot * step(0.82, id) * 0.8;
+    } else if (uPattern < 2.5) {
+        // bands: broad dark vertical bands
+        float b = smoothstep(0.05, 0.0, abs(fract(uv.x * 3.2 + 0.15) - 0.5) - 0.16);
+        col = mix(col, uAccent, b * 0.85);
+    } else if (uPattern < 3.5) {
+        // chevron: marks pointing forward along the back
+        float c = fract(uv.x * 7.0 + abs(uv.y - 0.5) * 2.6);
+        col = mix(col, uAccent, smoothstep(0.32, 0.22, c) * smoothstep(0.38, 0.6, uv.y) * smoothstep(0.85, 0.65, uv.x));
+    } else {
+        // gradient: a slow shimmer of colour running down a long body
+        float wave = 0.5 + 0.5 * sin(uv.x * 9.0 - uCausticTime * 0.8);
+        col = mix(col, uAccent, wave * smoothstep(0.4, 0.75, uv.y) * 0.6);
+        glow += wave * 0.12;
+    }
     // Fins: lighter, with faint rays.
     float rays = 0.75 + 0.25 * sin(uv.y * 70.0);
     col = mix(col, mix(uBase, vec3(1.0), 0.45) * rays, vFin * 0.8);
@@ -152,18 +158,17 @@ void main() {
     vec3 lit = col * (0.42 + 0.68 * diff) + col * glow
              + vec3(0.8, 0.95, 1.0) * (spec * 0.35 + rim * 0.18)
              + caustic(vWorld) * max(n.y, 0.0) * 0.35;
-    gl_FragColor = vec4(applyFog(lit, vWorld, vDist), 1.0);
+    gl_FragColor = vec4(applyFog(lit), 1.0);
 }
 `;
-}
 
 // ---------------------------------------------------------------- sand
 
 export const SAND_VERT = /* glsl */ `
+${FOG_VERT}
 uniform vec4 uDune;
 varying vec3 vWorld;
 varying vec3 vNormalW;
-varying float vDist;
 
 float dune(vec2 p) {
     return 0.18 * sin(p.x * 0.45 + uDune.x) * cos(p.y * 0.38 + uDune.y)
@@ -181,7 +186,7 @@ void main() {
     float dz = dune(p + vec2(0.0, e)) - dune(p - vec2(0.0, e));
     vNormalW = normalize(vec3(-dx, 2.0 * e, -dz));
     vWorld = world.xyz;
-    vDist = distance(cameraPosition, world.xyz);
+    fogVarying(world.xyz, 1.0);
     gl_Position = projectionMatrix * viewMatrix * world;
 }
 `;
@@ -191,7 +196,6 @@ ${COMMON}
 uniform vec3 uSand;
 varying vec3 vWorld;
 varying vec3 vNormalW;
-varying float vDist;
 
 void main() {
     vec3 n = normalize(vNormalW);
@@ -200,22 +204,22 @@ void main() {
     vec3 col = uSand * (1.0 + grain + ripple);
     float diff = max(dot(n, uSunDir), 0.0);
     vec3 lit = col * (0.35 + 0.65 * diff) + vec3(0.85, 1.0, 0.95) * caustic(vWorld) * 0.55;
-    gl_FragColor = vec4(applyFog(lit, vWorld, vDist), 1.0);
+    gl_FragColor = vec4(applyFog(lit), 1.0);
 }
 `;
 
 // ---------------------------------------------------------------- rocks
 
 export const ROCK_VERT = /* glsl */ `
+${FOG_VERT}
 varying vec3 vWorld;
 varying vec3 vNormalW;
-varying float vDist;
 void main() {
     mat4 model = modelMatrix * instanceMatrix;
     vec4 world = model * vec4(position, 1.0);
     vWorld = world.xyz;
     vNormalW = normalize(mat3(model) * normal);
-    vDist = distance(cameraPosition, world.xyz);
+    fogVarying(world.xyz, 1.0);
     gl_Position = projectionMatrix * viewMatrix * world;
 }
 `;
@@ -226,27 +230,26 @@ uniform vec3 uRock;
 uniform vec3 uMoss;
 varying vec3 vWorld;
 varying vec3 vNormalW;
-varying float vDist;
 void main() {
     vec3 n = normalize(vNormalW);
     float speck = hash12(floor(vWorld.xz * 24.0 + vWorld.y * 13.0)) * 0.16 - 0.08;
     vec3 col = mix(uRock, uMoss, smoothstep(0.45, 0.85, n.y)) * (1.0 + speck);
     float diff = max(dot(n, uSunDir), 0.0);
     vec3 lit = col * (0.3 + 0.7 * diff) + caustic(vWorld) * max(n.y, 0.0) * 0.45;
-    gl_FragColor = vec4(applyFog(lit, vWorld, vDist), 1.0);
+    gl_FragColor = vec4(applyFog(lit), 1.0);
 }
 `;
 
 // ---------------------------------------------------------------- kelp
 
 export const KELP_VERT = /* glsl */ `
+${FOG_VERT}
 attribute float aSway;
 attribute float aPhase;
 attribute float aHue;
 uniform float uSwayTime;
 varying vec2 vUv;
 varying vec3 vWorld;
-varying float vDist;
 varying float vHue;
 void main() {
     vec4 world = modelMatrix * instanceMatrix * vec4(position, 1.0);
@@ -258,7 +261,7 @@ void main() {
     vWorld = world.xyz;
     vUv = uv;
     vHue = aHue;
-    vDist = distance(cameraPosition, world.xyz);
+    fogVarying(world.xyz, 1.0);
     gl_Position = projectionMatrix * viewMatrix * world;
 }
 `;
@@ -269,14 +272,13 @@ uniform vec3 uKelpA;
 uniform vec3 uKelpB;
 varying vec2 vUv;
 varying vec3 vWorld;
-varying float vDist;
 varying float vHue;
 void main() {
     float vein = smoothstep(0.06, 0.0, abs(vUv.x - 0.5)) * 0.25;
     vec3 col = mix(uKelpA, uKelpB, vHue) * (0.55 + 0.6 * vUv.y + vein);
     // Light through the blade from above.
     col += caustic(vWorld) * 0.18 + vec3(0.1, 0.18, 0.06) * vUv.y;
-    gl_FragColor = vec4(applyFog(col, vWorld, vDist), 1.0);
+    gl_FragColor = vec4(applyFog(col), 1.0);
 }
 `;
 
@@ -338,7 +340,8 @@ varying vec2 vUv;
 varying float vPulse;
 void main() {
     float across = sin(vUv.x * 3.14159);
-    float down = pow(vUv.y, 1.6);
+    // Brightest just under the surface, fading to nothing at the top edge and toward the sand.
+    float down = pow(vUv.y, 1.6) * smoothstep(1.0, 0.86, vUv.y);
     gl_FragColor = vec4(uRayColour * across * across * down * vPulse * uRayStrength, 1.0);
 }
 `;
@@ -346,42 +349,42 @@ void main() {
 // ---------------------------------------------------------------- surface and backdrop
 
 export const SURFACE_VERT = /* glsl */ `
+${FOG_VERT}
 varying vec3 vWorld;
-varying float vDist;
 void main() {
     vec4 world = modelMatrix * vec4(position, 1.0);
     vWorld = world.xyz;
-    vDist = distance(cameraPosition, world.xyz);
+    fogVarying(world.xyz, 1.0);
     gl_Position = projectionMatrix * viewMatrix * world;
 }
 `;
 
 export const SURFACE_FRAG = /* glsl */ `
 ${COMMON}
+uniform vec3 uFogTop;
 varying vec3 vWorld;
-varying float vDist;
 void main() {
     float c = caustic(vec3(vWorld.x * 0.7, uTankHeight, vWorld.z * 0.7));
     vec3 col = mix(uFogTop * 1.3, vec3(0.75, 0.95, 1.0), c * 0.45);
-    gl_FragColor = vec4(applyFog(col, vWorld, vDist), 1.0);
+    gl_FragColor = vec4(applyFog(col), 1.0);
 }
 `;
 
-// The far wall of water: exactly the colour fog reaches at that height, so every
-// surface that fades into the distance meets it without a seam.
+// The far wall of water: exactly the colour fog reaches in that direction.
 export const BACKDROP_VERT = /* glsl */ `
-varying vec3 vWorld;
+${FOG_VERT}
 void main() {
     vec4 world = modelMatrix * vec4(position, 1.0);
-    vWorld = world.xyz;
+    vFogCol = fogColour(world.xyz);
+    vFogF = 1.0;
     gl_Position = projectionMatrix * viewMatrix * world;
 }
 `;
 
 export const BACKDROP_FRAG = /* glsl */ `
-${COMMON}
-varying vec3 vWorld;
+varying vec3 vFogCol;
+varying float vFogF;
 void main() {
-    gl_FragColor = vec4(fogColour(vWorld), 1.0);
+    gl_FragColor = vec4(vFogCol, 1.0);
 }
 `;

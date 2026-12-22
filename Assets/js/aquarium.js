@@ -36,7 +36,7 @@ export default {
             handle = 0;
         };
 
-        return {
+        const instance = {
             start() {
                 if (handle || disposed) return;
                 last = null; // a pause never turns into one giant simulation step
@@ -57,5 +57,12 @@ export default {
             // Not part of the contract: lets tests inspect what dispose() frees.
             scene: world.scene,
         };
+
+        // Compile every shader and upload the caustics before the first frame (the contract
+        // lets create() return a promise). Without this the first seconds of the overlay
+        // hitch while programs link, worst on software GL right after other savers ran.
+        for (const texture of world.textures) renderer.initTexture?.(texture);
+        const compiled = renderer.compileAsync ? renderer.compileAsync(world.scene, world.camera) : null;
+        return Promise.resolve(compiled).then(() => instance);
     },
 };

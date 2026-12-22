@@ -20,7 +20,7 @@ export const QUALITY = Object.freeze({
         plants: 18,
         causticSize: 256,
         maxPixelRatio: 1.5,
-        antialias: true,
+        antialias: false, // MSAA doubled the frame time on software GL; the 1.5 pixel ratio smooths edges
         plantSegments: 10,
         fishSegments: 14,
     }),

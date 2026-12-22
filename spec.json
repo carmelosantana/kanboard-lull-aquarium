@@ -3,16 +3,90 @@
     "title": "Aquarium",
     "brief": "A calm, original fish tank seen through the front glass. Five invented species (slim glassfins with a glowing lateral line, chevron-backed dartbacks, tall banded moonplates, spotted lanternpuffs and long silk eels) school with boids steering, keep to their own depths, and swim around rocks and away from the walls. Bodies bend with a vertex-shader tail flex and are drawn instanced, one draw per species. The tank has a dune-rippled sand floor, rocks, swaying kelp, rising bubbles from a few vents, caustics on every surface, slanted god rays, depth fog and a slow camera drift. Everything is procedural and deterministic from the seed. Quality scales fish count and effects; reduced motion keeps the scene alive but slow.",
     "rubric": [
-        { "id": "no-errors", "text": "Runs without console errors or shader compile errors", "weight": 3, "check": "auto" },
-        { "id": "deterministic", "text": "Same seed and time give the same frame", "weight": 2, "check": "auto" },
-        { "id": "reduced-motion", "text": "Reduced motion changes at most half as much per frame as normal mode", "weight": 2, "check": "auto" },
-        { "id": "no-leaks", "text": "Ten create/dispose cycles leave no geometries, textures or heap behind", "weight": 2, "check": "auto" },
-        { "id": "budgets", "text": "Meets the fps, frame-time, draw-call and triangle budgets", "weight": 2, "check": "auto" },
-        { "id": "fish-school", "text": "Fish of a species school together believably, turn smoothly and do not pass through rocks or walls", "weight": 3, "check": "judge" },
-        { "id": "species-distinct", "text": "At least four fish species are clearly different in body shape and markings", "weight": 2, "check": "judge" },
-        { "id": "tank-atmosphere", "text": "Caustics, god rays, bubbles, swaying kelp, sand and depth fog read as one underwater scene", "weight": 3, "check": "judge" },
-        { "id": "calm", "text": "Restful to watch: no flicker, no sudden jumps, gentle camera drift", "weight": 2, "check": "judge" },
-        { "id": "original", "text": "An original design, not a recreation of an existing aquarium screensaver", "weight": 1, "check": "judge" }
+        {
+            "id": "loads",
+            "text": "Loads through the contract and creates an instance",
+            "weight": 2,
+            "check": "auto"
+        },
+        {
+            "id": "no-errors",
+            "text": "No console errors, shader compile errors, page errors or onError calls",
+            "weight": 3,
+            "check": "auto"
+        },
+        {
+            "id": "deterministic",
+            "text": "The same seed and time give the same frame",
+            "weight": 2,
+            "check": "auto"
+        },
+        {
+            "id": "seed-varies",
+            "text": "A different seed gives a different tank",
+            "weight": 1,
+            "check": "auto"
+        },
+        {
+            "id": "no-leaks",
+            "text": "No geometries, textures or renderers left after dispose, over 10 cycles",
+            "weight": 2,
+            "check": "auto"
+        },
+        {
+            "id": "stops-cleanly",
+            "text": "stop() leaves no frame scheduled",
+            "weight": 1,
+            "check": "auto"
+        },
+        {
+            "id": "reduced-motion",
+            "text": "Reduced motion changes at most half as much per frame as normal mode",
+            "weight": 2,
+            "check": "auto"
+        },
+        {
+            "id": "resize",
+            "text": "Resizing to a phone shape keeps drawing at the right buffer size",
+            "weight": 1,
+            "check": "auto"
+        },
+        {
+            "id": "non-blank",
+            "text": "Draws something",
+            "weight": 1,
+            "check": "auto"
+        },
+        {
+            "id": "fish-school",
+            "text": "Fish of a species school together believably, turn smoothly and never pass through rocks or walls",
+            "weight": 3,
+            "check": "judge"
+        },
+        {
+            "id": "species-distinct",
+            "text": "At least four fish species are clearly different in body shape and markings",
+            "weight": 2,
+            "check": "judge"
+        },
+        {
+            "id": "tank-atmosphere",
+            "text": "Caustics, god rays, bubbles, swaying kelp, sand and depth fog read as one underwater scene with no seams or hard edges",
+            "weight": 3,
+            "check": "judge"
+        },
+        {
+            "id": "calm",
+            "text": "Restful to watch: no flicker, no sudden jumps, gentle camera drift",
+            "weight": 2,
+            "check": "judge"
+        },
+        {
+            "id": "original",
+            "text": "An original design, not a recreation of an existing aquarium screensaver",
+            "weight": 1,
+            "check": "judge"
+        }
     ],
     "budgets": {
         "fpsMin": 50,

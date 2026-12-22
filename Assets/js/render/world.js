@@ -5,7 +5,7 @@
 // Draw calls: backdrop, surface, sand, rocks, kelp, one per fish species, bubbles and
 // god rays — about a dozen whatever the quality.
 
-import {SPECIES} from '../sim/species.js';
+import {PATTERN_CODE, SPECIES} from '../sim/species.js';
 import {motionProfile, qualityTier} from '../sim/quality.js';
 import {TANK, makeTank} from '../sim/tank.js';
 import {spawnSchool} from '../sim/spawn.js';
@@ -81,15 +81,15 @@ export function buildWorld(THREE, {rng, quality, reducedMotion}) {
 
     // ---- backdrop: a far gradient wall, so the water fades into depth instead of a flat colour
     const backdrop = add(new THREE.Mesh(
-        geometry(new THREE.PlaneGeometry(200, 80)),
-        material(GLSL.BACKDROP_VERT, GLSL.BACKDROP_FRAG, {}, {depthWrite: false}),
+        geometry(new THREE.PlaneGeometry(200, 80, 40, 24)),
+        material(GLSL.BACKDROP_VERT, GLSL.BACKDROP_FRAG),
     ));
     backdrop.position.set(0, 6, -36);
-    backdrop.renderOrder = -1;
+    backdrop.renderOrder = 1; // after the other opaque layers, so covered pixels are never shaded
 
     // ---- the water surface, seen from below
     const surface = add(new THREE.Mesh(
-        geometry(new THREE.PlaneGeometry(160, 120)),
+        geometry(new THREE.PlaneGeometry(160, 120, 32, 24)),
         material(GLSL.SURFACE_VERT, GLSL.SURFACE_FRAG, {}, {side: THREE.DoubleSide}),
     ));
     surface.rotation.x = Math.PI / 2;
@@ -195,7 +195,8 @@ export function buildWorld(THREE, {rng, quality, reducedMotion}) {
         const tint = new Float32Array(count);
         for (let k = 0; k < count; k++) tint[k] = range(rng, 0.85, 1.12);
         g.setAttribute('aTint', new THREE.InstancedBufferAttribute(tint, 1));
-        const im = add(new THREE.InstancedMesh(g, material(GLSL.FISH_VERT, GLSL.fishFrag(sp.pattern), {
+        const im = add(new THREE.InstancedMesh(g, material(GLSL.FISH_VERT, GLSL.FISH_FRAG, {
+            uPattern: {value: PATTERN_CODE[sp.pattern]},
             uBase: {value: vec3(sp.palette.base)},
             uAccent: {value: vec3(sp.palette.accent)},
             uBelly: {value: vec3(sp.palette.belly)},
@@ -357,6 +358,7 @@ export function buildWorld(THREE, {rng, quality, reducedMotion}) {
 
     return {
         scene, camera, school, fish, plants, bubbles, rocks,
+        textures: [caustics],
         clearColor: new THREE.Color().setRGB(...rgb(PALETTE.fogDeep), THREE.SRGBColorSpace),
         update, resize, stats, dispose,
     };

@@ -19,6 +19,8 @@ const {default: saver} = await import('../../Assets/js/aquarium.js');
 const {buildWorld} = await import('../../Assets/js/render/world.js');
 
 class FakeRenderer {
+    static compiled = [];
+    static uploaded = [];
     constructor(opts) {
         this.opts = opts;
         this.renders = 0;
@@ -30,6 +32,8 @@ class FakeRenderer {
     setPixelRatio(r) { this.pixelRatio = r; }
     setSize(w, h, style) { this.size = [w, h, style]; }
     setClearColor() {}
+    compileAsync(scene, camera) { FakeRenderer.compiled.push([scene, camera]); return Promise.resolve(scene); }
+    initTexture(t) { FakeRenderer.uploaded.push(t); }
     render(scene, camera) { assert.ok(scene.isScene && camera.isCamera); this.renders++; }
     dispose() { this.disposed = true; }
 }
@@ -125,6 +129,36 @@ test('create returns the lifecycle and draws through ctx.clock', {skip}, async (
     assert.deepEqual(ctx.errors, []);
 });
 
+test('create warms up shaders and textures before the first frame', {skip}, async () => {
+    FakeRenderer.compiled = [];
+    FakeRenderer.uploaded = [];
+    const ctx = makeCtx();
+    const pending = saver.create(canvas, ctx);
+    assert.ok(pending instanceof Promise, 'create returns a promise while it compiles');
+    const inst = await pending;
+    assert.equal(FakeRenderer.compiled.length, 1);
+    assert.equal(FakeRenderer.compiled[0][0], inst.scene);
+    assert.ok(FakeRenderer.uploaded.length >= 1 && FakeRenderer.uploaded.every((t) => t.isTexture));
+    assert.equal(FakeRenderer.last.renders, 0, 'nothing drawn before start');
+    inst.dispose();
+});
+
+test('a renderer without compileAsync still creates', {skip}, async () => {
+    class Plain extends FakeRenderer {}
+    Plain.prototype.compileAsync = undefined;
+    Plain.prototype.initTexture = undefined;
+    const inst = await saver.create(canvas, makeCtx({THREE: {...THREE, WebGLRenderer: Plain}}));
+    inst.dispose();
+});
+
+test('dispose during the warm-up leaves nothing running', {skip}, async () => {
+    const ctx = makeCtx();
+    const inst = await saver.create(canvas, ctx);
+    inst.dispose();
+    inst.start();
+    assert.equal(ctx.clock.pending, 0, 'start after dispose does nothing');
+});
+
 test('low quality turns antialiasing off and high turns it on', {skip}, async () => {
     for (const [quality, aa] of [['low', false], ['high', true]]) {
         const inst = await saver.create(canvas, makeCtx({quality}));
@@ -207,7 +241,21 @@ test('fish are drawn instanced, one draw per species', {skip}, () => {
         assert.ok(m.geometry.getAttribute('aPhase')?.isInstancedBufferAttribute, 'per-fish phase');
         assert.match(m.material.vertexShader, /aFlex/);
     }
-    assert.equal(new Set(w.fish.map((m) => m.material.fragmentShader)).size, w.fish.length, 'own skin shader per species');
+    // One shared program (cheap to compile and JIT); each species selects its own skin
+    // pattern and colours through uniforms.
+    assert.equal(new Set(w.fish.map((m) => m.material.fragmentShader)).size, 1, 'one fish program');
+    const patterns = w.fish.map((m) => m.material.uniforms.uPattern.value);
+    assert.equal(new Set(patterns).size, w.fish.length, 'own skin pattern per species');
+    const shapes = new Set(w.fish.map((m) => Array.from(m.geometry.getAttribute('position').array).join(',')));
+    assert.equal(shapes.size, w.fish.length, 'own body mesh per species');
+    w.dispose();
+});
+
+test('the tank compiles at most eight distinct programs', {skip}, () => {
+    const w = buildWorld(THREE, {rng: makeRng(3), quality: 'high', reducedMotion: false});
+    const sources = new Set();
+    w.scene.traverse((o) => { if (o.material) sources.add(o.material.vertexShader + '\u0000' + o.material.fragmentShader); });
+    assert.ok(sources.size <= 8, `${sources.size} programs`);
     w.dispose();
 });
 
@@ -252,3 +300,17 @@ test('saver code uses only ctx for time, randomness and three.js', () => {
         }
     }
 });
+
+const scorePath = join(here, '../../../Lull/Assets/js/eval/score.js');
+test('spec.json passes Lull\'s validator and every auto item is one Lull measures',
+    {skip: existsSync(scorePath) ? false : 'Lull/Assets/js/eval/score.js is not checked out'}, async () => {
+        const {AUTO_CHECKS, validateSpec} = await import(pathToFileURL(scorePath).href);
+        const spec = JSON.parse(readFileSync(join(here, '../../spec.json'), 'utf8'));
+        assert.deepEqual(validateSpec(spec), []);
+        for (const item of spec.rubric.filter((r) => r.check === 'auto')) {
+            assert.ok(item.id in AUTO_CHECKS, `${item.id} is in the auto-check catalog`);
+        }
+        for (const id of ['loads', 'no-errors', 'deterministic', 'seed-varies', 'no-leaks', 'stops-cleanly', 'reduced-motion', 'resize', 'non-blank']) {
+            assert.ok(spec.rubric.some((r) => r.id === id && r.check === 'auto'), `spec checks ${id}`);
+        }
+    });
