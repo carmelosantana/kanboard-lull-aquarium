@@ -1,0 +1,27 @@
+# Throwaway Kanboard for the LullAquarium live E2E (http://localhost:18255, admin/admin). Made-up data only.
+# Run from the harness (kanboard-plugins/), with Lull and Harbor checked out next to this plugin:
+#   docker compose -f LullAquarium/Test/e2e/docker-compose.yml up -d
+#   PLAYWRIGHT=$PWD/node_modules/playwright node LullAquarium/Test/e2e/aquarium-e2e.mjs
+#   docker compose -f LullAquarium/Test/e2e/docker-compose.yml down -v
+name: kb-e2e-lull-aquarium
+
+services:
+  kanboard:
+    image: kanboard/kanboard:v1.2.58
+    container_name: kb-e2e-lull-aquarium
+    network_mode: bridge
+    ports:
+      - "127.0.0.1:18255:80"
+    entrypoint: ["/bin/bash", "/usr/local/bin/entrypoint-dev.sh"]
+    tmpfs:
+      - /var/www/app/plugins:mode=0777
+    volumes:
+      - ../../../testing/entrypoint-dev.sh:/usr/local/bin/entrypoint-dev.sh:ro
+      - ../../../testing/overlays/jsonrpc/ProcedureHandler.php:/var/www/app/libs/jsonrpc/src/JsonRPC/ProcedureHandler.php:ro
+      - kb-e2e-lull-aquarium-data:/var/www/app/data
+      - ../../../Lull:/var/www/app/plugins/Lull:ro
+      - ../../../Harbor:/var/www/app/plugins/Harbor:ro
+      - ../..:/var/www/app/plugins/LullAquarium:ro
+
+volumes:
+  kb-e2e-lull-aquarium-data:

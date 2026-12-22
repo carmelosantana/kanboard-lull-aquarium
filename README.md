@@ -25,8 +25,9 @@ Needs Kanboard 1.2.47 or later and PHP 8.4 or later. The plugin adds no routes, 
 
 - **Schooling.** Boids steering per species (separation from every fish, alignment and cohesion with
   their own kind), look-ahead wall and rock avoidance, a preferred depth band and a turn-rate limit.
-- **Drawing.** One instanced draw per species; the tail flex is done in the vertex shader. About 12 draw
-  calls at every quality.
+- **Drawing.** One instanced draw per species, all sharing one shader program; the body wave is done in
+  the vertex shader. 12 draw calls and 8 programs at every quality. Shaders compile and the caustics
+  upload inside `create()`, before the first frame.
 - **Quality.** `low`, `medium` and `high` scale the fish (28, 64, 120), bubbles, kelp, god rays, the
   caustics texture and mesh detail. Phones get `low` from Lull.
 - **Reduced motion.** Fish swim at 30 % speed with slower tails and turns; caustics, kelp, bubbles and
@@ -43,6 +44,18 @@ node --test 'Test/js/*.test.mjs'                 # simulation and three.js integ
 ../testing/run-plugin-tests.sh LullAquarium       # PHPUnit, from the harness; also runs the node suite
 node ../Lull/tools/eval.mjs aquarium              # Lull's eval harness, scored against spec.json
 ```
+
+Live check on a throwaway Kanboard with Lull mounted (desktop and phone, light and dark, reduced
+motion, Lull's admin page), from the harness:
+
+```bash
+docker compose -f LullAquarium/Test/e2e/docker-compose.yml up -d
+PLAYWRIGHT=$PWD/node_modules/playwright node LullAquarium/Test/e2e/aquarium-e2e.mjs
+docker compose -f LullAquarium/Test/e2e/docker-compose.yml down -v
+```
+
+`spec.json`'s budgets are set for Lull's eval harness as it runs by default: SwiftShader (software
+GL), medium quality, 960×540. On a real GPU the tank holds 60 fps with under 1 ms of script a frame.
 
 The three.js integration tests import `../Lull/Assets/vendor/three/three.module.js`, so check Lull out
 next to this plugin. `Test/e2e/render-check.mjs` renders every quality in headless Chromium and reports

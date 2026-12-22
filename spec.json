@@ -89,10 +89,10 @@
         }
     ],
     "budgets": {
-        "fpsMin": 50,
-        "frameMsP95": 14,
-        "drawCallsMax": 24,
-        "trianglesMax": 120000,
+        "fpsMin": 30,
+        "frameMsP95": 40,
+        "drawCallsMax": 16,
+        "trianglesMax": 80000,
         "heapGrowthMaxMB": 6
     }
 }
