@@ -59,6 +59,10 @@ test('quality tiers scale fish count and effects upward', () => {
     assert.ok(low.maxPixelRatio <= medium.maxPixelRatio && medium.maxPixelRatio <= high.maxPixelRatio);
 });
 
+test('no tier uses MSAA, which made GPU frames differ between same-seed runs', () => {
+    for (const [name, tier] of Object.entries(QUALITY)) assert.equal(tier.antialias, false, name);
+});
+
 test('an unknown quality falls back to medium', () => {
     assert.equal(qualityTier('ultra'), QUALITY.medium);
     assert.equal(qualityTier(undefined), QUALITY.medium);

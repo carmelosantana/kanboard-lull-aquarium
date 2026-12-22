@@ -159,10 +159,13 @@ test('dispose during the warm-up leaves nothing running', {skip}, async () => {
     assert.equal(ctx.clock.pending, 0, 'start after dispose does nothing');
 });
 
-test('low quality turns antialiasing off and high turns it on', {skip}, async () => {
-    for (const [quality, aa] of [['low', false], ['high', true]]) {
+// MSAA made the high tier's frames differ between same-seed runs on a real GPU (Lull's
+// `deterministic` check failed 2 runs in 6; Test/e2e/determinism-check.mjs reproduces it), while
+// the same frames without MSAA were identical every time. So no tier asks for it.
+test('no quality tier asks the GPU for multisampling', {skip}, async () => {
+    for (const quality of ['low', 'medium', 'high']) {
         const inst = await saver.create(canvas, makeCtx({quality}));
-        assert.equal(FakeRenderer.last.opts.antialias, aa);
+        assert.equal(FakeRenderer.last.opts.antialias, false, quality);
         inst.dispose();
     }
 });

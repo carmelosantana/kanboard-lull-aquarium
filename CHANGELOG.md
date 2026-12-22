@@ -11,3 +11,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   fog and camera drift.
 - Quality tiers and a reduced-motion mode.
 - `spec.json` for Lull's eval harness.
+
+### Fixed
+- The high tier no longer asks for MSAA, which made same-seed frames differ by a few pixels between
+  runs on a real GPU and failed Lull's `deterministic` check intermittently.

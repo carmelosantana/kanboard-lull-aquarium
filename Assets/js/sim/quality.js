@@ -20,7 +20,7 @@ export const QUALITY = Object.freeze({
         plants: 18,
         causticSize: 256,
         maxPixelRatio: 1.5,
-        antialias: false, // MSAA doubled the frame time on software GL; the 1.5 pixel ratio smooths edges
+        antialias: false,
         plantSegments: 10,
         fishSegments: 14,
     }),
@@ -31,12 +31,16 @@ export const QUALITY = Object.freeze({
         plants: 28,
         causticSize: 512,
         maxPixelRatio: 2,
-        antialias: true,
+        antialias: false,
         plantSegments: 14,
         fishSegments: 18,
     }),
 });
 
+// No tier uses MSAA. On a real GPU, multisampling made same-seed frames differ by a few
+// pixels between runs (where bubbles, god rays and sand overlap), so Lull's `deterministic`
+// check failed intermittently; it also doubled the frame time on software GL. Edges are
+// smoothed by the pixel ratio Lull passes instead (up to 2 at high).
 export function qualityTier(name) {
     return Object.hasOwn(QUALITY, name) ? QUALITY[name] : QUALITY.medium;
 }
