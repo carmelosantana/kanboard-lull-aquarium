@@ -1,0 +1,13 @@
+{
+    "name": "LullAquarium",
+    "description": "A calm, procedural fish-tank screensaver for Lull: five invented species schooling over sand, kelp, caustics and god rays.",
+    "version": "0.1.0",
+    "author": "Carmelo Santana",
+    "license": "MIT",
+    "homepage": "https://github.com/carmelosantana/kanboard-lull-aquarium",
+    "kanboard_version": ">=1.2.47",
+    "php_version": ">=8.4",
+    "requires": [
+        { "plugin": "Lull", "min_version": "0.1.0", "reason": "screensaver shell, overlay and the shared three.js" }
+    ]
+}

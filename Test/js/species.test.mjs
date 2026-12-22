@@ -32,12 +32,23 @@ test('species parameters are in sane ranges', () => {
             assert.ok(s.weights[k] >= 0, `${s.id} ${k}`);
         }
         assert.ok(s.tailHz > 0 && s.flexAmp > 0 && s.flexAmp < 1, `${s.id} tail`);
+        assert.ok(s.waveK > 0, `${s.id} wave number`);
+        assert.ok(s.envelope >= 1 && s.envelope <= 2, `${s.id} flex envelope`);
         assert.match(s.palette.base, /^#[0-9a-f]{6}$/i);
         assert.match(s.palette.accent, /^#[0-9a-f]{6}$/i);
         assert.match(s.palette.belly, /^#[0-9a-f]{6}$/i);
         share += s.share;
     }
     assert.ok(Math.abs(share - 1) < 1e-9, 'population shares sum to 1');
+});
+
+test('eels undulate along the whole body; finned fish beat mostly at the tail', () => {
+    const eel = speciesById('silkeel');
+    for (const s of SPECIES) {
+        if (s === eel) continue;
+        assert.ok(eel.waveK > s.waveK, `${s.id} has a shorter body wave than the eel`);
+        assert.ok(eel.envelope < s.envelope, `${s.id} bends more at the tail than along the body`);
+    }
 });
 
 test('quality tiers scale fish count and effects upward', () => {

@@ -4,6 +4,8 @@
 //
 // Units: the tank is about 16 wide, 6 tall and 8 deep; a fish is 0.3 to 1.4 long.
 // depthBand is the fraction of the tank height a species prefers (0 = sand, 1 = surface).
+// The body wave: lateral bend = flexAmp · length · flex^envelope · sin(phase − waveK · flex),
+// so a high waveK and an envelope of 1 make an eel's whole body undulate.
 
 export const PATTERN_CODE = {stripe: 0, spots: 1, bands: 2, chevron: 3, gradient: 4};
 
@@ -23,6 +25,8 @@ export const SPECIES = Object.freeze([
         depthBand: [0.45, 0.85],
         tailHz: 4.2,
         flexAmp: 0.32,
+        waveK: 3.0,
+        envelope: 2,
         share: 0.36,
     },
     {
@@ -40,6 +44,8 @@ export const SPECIES = Object.freeze([
         depthBand: [0.3, 0.7],
         tailHz: 3.4,
         flexAmp: 0.24,
+        waveK: 3.2,
+        envelope: 2,
         share: 0.24,
     },
     {
@@ -57,6 +63,8 @@ export const SPECIES = Object.freeze([
         depthBand: [0.35, 0.75],
         tailHz: 1.6,
         flexAmp: 0.18,
+        waveK: 2.4,
+        envelope: 2,
         share: 0.14,
     },
     {
@@ -74,6 +82,8 @@ export const SPECIES = Object.freeze([
         depthBand: [0.15, 0.55],
         tailHz: 2.4,
         flexAmp: 0.14,
+        waveK: 2.0,
+        envelope: 2,
         share: 0.14,
     },
     {
@@ -83,14 +93,16 @@ export const SPECIES = Object.freeze([
         pattern: 'gradient',
         tail: 'point',
         length: 1.4, height: 0.12, width: 0.08,
-        palette: {base: '#4a8a5c', accent: '#c4f07a', belly: '#b8d6a0'},
+        palette: {base: '#3d3a78', accent: '#7fd9ff', belly: '#cfc6ea'},
         speed: {min: 0.3, max: 0.75},
         maxForce: 0.7,
         perception: 2.2,
         weights: {separation: 2.2, alignment: 0.1, cohesion: 0.05},
         depthBand: [0.04, 0.3],
         tailHz: 0.9,
-        flexAmp: 0.55,
+        flexAmp: 0.13,
+        waveK: 9.0,
+        envelope: 1,
         share: 0.12,
     },
 ]);
