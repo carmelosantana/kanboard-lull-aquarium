@@ -14,16 +14,41 @@ use Kanboard\Core\Plugin\Base;
  */
 class Plugin extends Base
 {
+    /** Seats of the 2026-12-22 trial: folder => [name, plays in rotation]. The judges gave the ones left out under 60. */
+    private const ENTRIES = [
+        'astra' => ['Astra', true],
+        'fable' => ['Fable', true],
+        'glm' => ['GLM', true],
+        'muse' => ['Muse', false],
+    ];
+
     public function initialize()
     {
-        $this->hook->on('lull:screensavers', fn () => [[
-            'id' => 'aquarium',
-            'name' => 'Aquarium',
-            'module' => 'plugins/LullAquarium/Assets/js/aquarium.js',
-            'thumbnail' => 'plugins/LullAquarium/Assets/img/aquarium.png',
-            'spec' => 'plugins/LullAquarium/spec.json',
-            'version' => $this->getPluginVersion(),
-        ]]);
+        $this->hook->on('lull:screensavers', function (): array {
+            $shared = ['collection' => 'aquarium', 'version' => $this->getPluginVersion()];
+            $out = [[
+                'id' => 'aquarium',
+                'name' => 'Aquarium (Opus)',
+                'module' => 'plugins/LullAquarium/Assets/js/aquarium.js',
+                'thumbnail' => 'plugins/LullAquarium/Assets/img/aquarium.png',
+                'spec' => 'plugins/LullAquarium/spec.json',
+                'meta' => 'plugins/LullAquarium/meta.json',
+                'rotation' => true,
+            ] + $shared];
+            foreach (self::ENTRIES as $seat => [$name, $rotation]) {
+                $dir = 'plugins/LullAquarium/entries/'.$seat;
+                $out[] = [
+                    'id' => 'aquarium-'.$seat,
+                    'name' => 'Aquarium ('.$name.')',
+                    'module' => $dir.'/index.js',
+                    'thumbnail' => $dir.'/thumb.webp',
+                    'spec' => $dir.'/spec.json',
+                    'meta' => $dir.'/meta.json',
+                    'rotation' => $rotation,
+                ] + $shared;
+            }
+            return $out;
+        });
     }
 
     public function getPluginName(): string

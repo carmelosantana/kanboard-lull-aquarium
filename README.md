@@ -5,11 +5,17 @@ screensaver shell. Five invented species school over a sand floor among rocks an
 god rays, rising bubbles, depth fog and a slow camera drift. Everything is procedural: no images or
 textures are downloaded, and the same seed always gives the same tank.
 
+## Entries
+
+The plugin holds one aquarium per AI model, all built from the same brief. This page describes the first one,
+**Aquarium (Opus)**. The others live in `entries/`, each as the exact file blind judges scored in Lull's eval.
+Muse scored under 60, so it plays in rotation only as a favorite.
+
 ## Install
 
 1. Install Lull 0.1.0 or later. Lull Aquarium requires it.
 2. Install Lull Aquarium from ModMenu, or unzip the release into `plugins/LullAquarium`.
-3. In Lull's settings, pick **Aquarium**.
+3. In Lull's settings, pick any of the aquariums, or rotate them all.
 
 Needs Kanboard 1.2.47 or later and PHP 8.4 or later. The plugin adds no routes, settings or tables.
 

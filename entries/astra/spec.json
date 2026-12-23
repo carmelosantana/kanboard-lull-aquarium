@@ -1,0 +1,105 @@
+{
+    "id": "aquarium-astra",
+    "title": "Aquarium",
+    "brief": "An original fish tank: several species of schooling fish with flexing bodies, caustics, god rays, bubbles, swaying plants, a sand floor, depth fog and a gentle camera drift.",
+    "rubric": [
+        {
+            "id": "fish-school",
+            "text": "Fish of a species school believably, turn smoothly and don't pass through walls or obstacles",
+            "weight": 3,
+            "check": "judge"
+        },
+        {
+            "id": "species-distinct",
+            "text": "Several species are clearly different in body shape and markings, and read as fish",
+            "weight": 2,
+            "check": "judge"
+        },
+        {
+            "id": "tank-atmosphere",
+            "text": "Caustics, god rays, bubbles, plants, sand and depth fog are all visible and read as one underwater scene",
+            "weight": 3,
+            "check": "judge"
+        },
+        {
+            "id": "beauty",
+            "text": "Composition, light and colour: good enough to leave running on a display",
+            "weight": 3,
+            "check": "judge"
+        },
+        {
+            "id": "calm",
+            "text": "Restful: no flicker, sudden jumps or harsh contrast, and a gentle camera",
+            "weight": 2,
+            "check": "judge"
+        },
+        {
+            "id": "original",
+            "text": "An original design, not a copy of a known aquarium screensaver",
+            "weight": 1,
+            "check": "judge"
+        },
+        {
+            "id": "loads",
+            "text": "Loads through the contract and creates an instance",
+            "weight": 2,
+            "check": "auto"
+        },
+        {
+            "id": "no-errors",
+            "text": "No console, shader, page or onError errors",
+            "weight": 3,
+            "check": "auto"
+        },
+        {
+            "id": "deterministic",
+            "text": "The same seed and time give the same frame",
+            "weight": 2,
+            "check": "auto"
+        },
+        {
+            "id": "seed-varies",
+            "text": "A different seed gives a different scene",
+            "weight": 1,
+            "check": "auto"
+        },
+        {
+            "id": "no-leaks",
+            "text": "Nothing left after dispose, over 10 cycles",
+            "weight": 2,
+            "check": "auto"
+        },
+        {
+            "id": "stops-cleanly",
+            "text": "stop() leaves no frame scheduled",
+            "weight": 1,
+            "check": "auto"
+        },
+        {
+            "id": "reduced-motion",
+            "text": "Reduced motion changes at most half as much per frame as normal mode",
+            "weight": 2,
+            "check": "auto"
+        },
+        {
+            "id": "resize",
+            "text": "Resizing to a phone shape keeps drawing at the right buffer size",
+            "weight": 1,
+            "check": "auto"
+        },
+        {
+            "id": "non-blank",
+            "text": "Draws something",
+            "weight": 1,
+            "check": "auto"
+        }
+    ],
+    "budgets": {
+        "fpsMin": 50,
+        "frameMsP95": 12,
+        "drawCallsMax": 40,
+        "trianglesMax": 250000,
+        "heapGrowthMaxMB": 8,
+        "moduleKBMax": 100
+    }
+}

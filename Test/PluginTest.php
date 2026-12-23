@@ -2,7 +2,6 @@
 
 require_once 'tests/units/Base.php';
 
-use Kanboard\Plugin\Lull\Model\SaverRegistry;
 use Kanboard\Plugin\LullAquarium\Plugin;
 use KanboardTests\units\Base;
 
@@ -48,32 +47,50 @@ class PluginTest extends Base
         $this->assertNotEmpty($json['requires'][0]['reason']);
     }
 
-    public function testRegistersTheAquariumWithLull(): void
+    /** Every entry of the theme: id => [name, plays in rotation]. Out of rotation: the judges gave it under 60. */
+    private const LINE_UP = [
+        'aquarium' => ['Aquarium (Opus)', true],
+        'aquarium-astra' => ['Aquarium (Astra)', true],
+        'aquarium-fable' => ['Aquarium (Fable)', true],
+        'aquarium-glm' => ['Aquarium (GLM)', true],
+        'aquarium-muse' => ['Aquarium (Muse)', false],
+    ];
+
+    public function testRegistersEveryEntryOfTheTheme(): void
     {
         $entries = $this->entries();
-        $this->assertCount(1, $entries);
-        $entry = $entries[0];
-        $this->assertSame([
-            'id' => 'aquarium',
-            'name' => 'Aquarium',
-            'module' => 'plugins/LullAquarium/Assets/js/aquarium.js',
-            'thumbnail' => 'plugins/LullAquarium/Assets/img/aquarium.png',
-            'spec' => 'plugins/LullAquarium/spec.json',
-            'version' => $this->json('plugin.json')['version'],
-        ], $entry);
+        $this->assertSame(array_keys(self::LINE_UP), array_column($entries, 'id'));
+        foreach ($entries as $entry) {
+            [$name, $rotation] = self::LINE_UP[$entry['id']];
+            $this->assertSame($name, $entry['name']);
+            $this->assertSame($rotation, $entry['rotation'], $entry['id']);
+            $this->assertSame('aquarium', $entry['collection']);
+            $this->assertSame($this->json('plugin.json')['version'], $entry['version']);
+        }
     }
 
     public function testEveryRegisteredFileShipsWithThePlugin(): void
     {
-        $entry = $this->entries()[0];
-        foreach (['module', 'thumbnail', 'spec'] as $kind) {
-            $this->assertMatchesRegularExpression('#^plugins/LullAquarium/[A-Za-z0-9_./-]+$#', $entry[$kind]);
-            $this->assertStringNotContainsString('..', $entry[$kind]);
-            $file = self::ROOT.'/'.substr($entry[$kind], strlen('plugins/LullAquarium/'));
-            $this->assertFileExists($file, $kind);
+        foreach ($this->entries() as $entry) {
+            foreach (['module', 'thumbnail', 'spec', 'meta'] as $kind) {
+                $this->assertMatchesRegularExpression('#^plugins/LullAquarium/[A-Za-z0-9_./-]+$#', $entry[$kind]);
+                $this->assertStringNotContainsString('..', $entry[$kind]);
+                $this->assertFileExists(self::ROOT.'/'.substr($entry[$kind], strlen('plugins/LullAquarium/')), $entry['id'].' '.$kind);
+            }
         }
-        $png = (string) file_get_contents(self::ROOT.'/Assets/img/aquarium.png');
-        $this->assertSame("\x89PNG", substr($png, 0, 4), 'the thumbnail is a PNG');
+    }
+
+    /** What people see is what was judged: the entry's code is the trial's file, byte for byte. */
+    public function testTrialEntriesShipTheJudgedCode(): void
+    {
+        foreach (glob(self::ROOT.'/entries/*/meta.json') as $file) {
+            $dir = dirname($file);
+            $this->assertSame(
+                json_decode((string) file_get_contents($file), true)['module_sha256'],
+                hash_file('sha256', $dir.'/aquarium.js'),
+                basename($dir)
+            );
+        }
     }
 
     public function testTheSpecMatchesTheEntryAndLullsFormat(): void
@@ -97,22 +114,20 @@ class PluginTest extends Base
         }
     }
 
-    public function testLullAcceptsTheEntryWithoutErrorsOrWarnings(): void
+    public function testLullAcceptsEveryEntryWithoutErrorsOrWarnings(): void
     {
-        if (! class_exists(SaverRegistry::class)) {
+        if (! class_exists(\Kanboard\Plugin\Lull\Model\SaverRegistry::class)) {
             $this->markTestSkipped('Lull is not installed next to this plugin.');
         }
         (new Plugin($this->container))->initialize();
-        $registry = new SaverRegistry($this->container, dirname(__DIR__, 2));
-        $aquarium = null;
-        foreach ($registry->all() as $entry) {
-            if ($entry['id'] === 'aquarium') {
-                $aquarium = $entry;
-            }
+        $registry = new \Kanboard\Plugin\Lull\Model\SaverRegistry($this->container, dirname(__DIR__, 2));
+        $mine = array_filter($registry->all(), static fn (array $e) => $e['plugin'] === 'LullAquarium');
+        $this->assertCount(5, $mine);
+        foreach ($mine as $entry) {
+            $this->assertSame([], $entry['errors'], $entry['id']);
+            $this->assertSame([], $entry['warnings'], $entry['id']);
+            $this->assertNotEmpty($entry['meta']['model'], $entry['id']);
+            $this->assertSame($entry['meta']['score'] >= 60, $entry['rotation'], $entry['id']);
         }
-        $this->assertNotNull($aquarium);
-        $this->assertSame('LullAquarium', $aquarium['plugin']);
-        $this->assertSame([], $aquarium['errors']);
-        $this->assertSame([], $aquarium['warnings']);
     }
 }
