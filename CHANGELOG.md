@@ -3,7 +3,7 @@
 All notable changes to Lull Aquarium are documented here.
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
-## 0.1.0 — Unreleased
+## 0.1.0 — 2026-12-23
 
 ### Added
 - The Aquarium screensaver for Lull (addon contract 1): five procedural species with boids schooling
