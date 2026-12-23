@@ -1,608 +1,543 @@
+// Aquarium screensaver: schooling fish in a planted tank.
+const Q = {
+  low:    { fish: [5, 4, 6], bubbles: 45, motes: 60, plants: 26, rays: 4 },
+  medium: { fish: [9, 7, 11], bubbles: 80, motes: 110, plants: 42, rays: 5 },
+  high:   { fish: [14, 10, 16], bubbles: 120, motes: 170, plants: 60, rays: 6 },
+};
+const BOUNDS = { x: 11.5, yMin: 0.7, yMax: 6.6, z: 5.2 };
+
+function fishGeometry(THREE, L, H, W, tailH) {
+  const nx = 11, nr = 10;
+  const pos = [], aLocal = [], aFin = [], idx = [];
+  for (let i = 0; i <= nx; i++) {
+    const t = i / nx; // 0 tail peduncle -> 1 nose
+    const x = -L * 0.42 + t * L * 0.92;
+    const shape = Math.sin(Math.PI * (0.10 + 0.82 * t));
+    const ry = (H * 0.5) * Math.max(0.06, shape);
+    const rz = (W * 0.5) * Math.max(0.08, shape);
+    for (let j = 0; j <= nr; j++) {
+      const a = (j / nr) * Math.PI * 2;
+      const y = Math.cos(a) * ry, z = Math.sin(a) * rz;
+      pos.push(x, y, z); aLocal.push(x, y, z); aFin.push(0);
+    }
+  }
+  for (let i = 0; i < nx; i++) for (let j = 0; j < nr; j++) {
+    const a = i * (nr + 1) + j, b = a + nr + 1;
+    idx.push(a, b, a + 1, b, b + 1, a + 1);
+  }
+  // tail fin: vertical fan behind peduncle, plus small dorsal fin
+  const base = pos.length / 3;
+  const tx = -L * 0.42;
+  const tv = [
+    [tx, 0, 0], [tx - L * 0.30, tailH, 0], [tx - L * 0.34, tailH * 0.25, 0],
+    [tx - L * 0.34, -tailH * 0.25, 0], [tx - L * 0.30, -tailH, 0],
+    [tx + L * 0.10, H * 0.42, 0], [tx + L * 0.28, H * 0.62, 0], [tx + L * 0.42, H * 0.40, 0],
+  ];
+  for (const v of tv) { pos.push(v[0], v[1], v[2]); aLocal.push(v[0], v[1], v[2]); aFin.push(1); }
+  idx.push(base, base + 1, base + 2, base, base + 2, base + 3, base, base + 3, base + 4);
+  idx.push(base + 5, base + 6, base + 7);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('aLocal', new THREE.Float32BufferAttribute(aLocal, 3));
+  g.setAttribute('aFin', new THREE.Float32BufferAttribute(aFin, 1));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}
+
+function bladeGeometry(THREE) {
+  const seg = 6, pos = [], aLocal = [], idx = [], uv = [];
+  for (let i = 0; i <= seg; i++) {
+    const t = i / seg, y = t * 1.6, w = 0.15 * (1 - t * 0.7);
+    pos.push(-w, y, 0, w, y, 0); aLocal.push(0, y, 0, 0, y, 0); uv.push(0, t, 1, t);
+  }
+  for (let i = 0; i < seg; i++) { const a = i * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('aLocal', new THREE.Float32BufferAttribute(aLocal, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx); g.computeVertexNormals();
+  return g;
+}
+
+const FISH_VERT = `
+uniform float uTime;
+attribute vec3 aLocal;
+attribute float aFin;
+attribute float iPhase;
+attribute float iFreq;
+varying vec3 vLocal; varying vec3 vNormal; varying float vFin; varying float vFog; varying vec3 vWp;
+void main(){
+  vLocal = aLocal; vFin = aFin;
+  vec3 p = position;
+  float tailW = pow(clamp((0.15 - aLocal.x) * 1.4, 0.0, 1.0), 1.6);
+  float wave = sin(uTime * iFreq + iPhase * 6.2831 + aLocal.x * 2.2);
+  p.z += wave * tailW * 0.16;
+  p.z += sin(uTime * iFreq * 0.5 + iPhase * 6.2831) * 0.02;
+  vec4 wp = instanceMatrix * vec4(p, 1.0);
+  vec4 world = modelMatrix * wp;
+  vWp = world.xyz;
+  vNormal = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * normal);
+  vec4 mv = viewMatrix * world;
+  vFog = -mv.z;
+  gl_Position = projectionMatrix * mv;
+}`;
+const FISH_FRAG = `
+uniform vec3 uBase; uniform vec3 uBelly; uniform vec3 uAccent; uniform float uPattern;
+uniform vec3 uFogColor;
+varying vec3 vLocal; varying vec3 vNormal; varying float vFin; varying float vFog; varying vec3 vWp;
+void main(){
+  vec3 col = mix(uBelly, uBase, smoothstep(-0.25, 0.3, vLocal.y));
+  float x = vLocal.x;
+  if (uPattern < 0.5) {
+    // banded amber: white bands
+    float band = smoothstep(0.03, 0.06, abs(x - 0.08)) * smoothstep(0.10, 0.06, abs(x - 0.08));
+    float band2 = smoothstep(0.02, 0.05, abs(x + 0.28)) * smoothstep(0.09, 0.05, abs(x + 0.28));
+    col = mix(col, vec3(0.96, 0.95, 0.90), max(band, band2) * 0.9);
+    col = mix(col, uAccent, step(abs(x - 0.30), 0.05) * 0.6);
+  } else if (uPattern < 1.5) {
+    // deep blue with pale underside and dark saddle
+    col = mix(col, vec3(0.10, 0.16, 0.42), smoothstep(0.05, 0.2, vLocal.y) * 0.55);
+    col = mix(col, vec3(0.98, 0.82, 0.25), step(abs(vLocal.y) , 0.03) * step(0.2, x) * 0.0);
+    col = mix(col, uAccent, smoothstep(0.12, 0.02, abs(x + 0.05)) * smoothstep(0.0, 0.15, vLocal.y) * 0.5);
+  } else {
+    // silver with a lateral stripe
+    float stripe = smoothstep(0.05, 0.015, abs(vLocal.y - 0.01));
+    col = mix(col, uAccent, stripe * 0.65);
+    col += vec3(0.10) * smoothstep(0.0, 0.25, vLocal.y);
+  }
+  if (vFin > 0.5) col = mix(col, uAccent, 0.45);
+  // simple eye: dark spot near head on the side facing viewer-ish (both sides via abs z of local normal)
+  vec3 N = normalize(vNormal);
+  float ed = length(vec2((x - 0.33) * 3.2, (vLocal.y - 0.07) * 5.0));
+  float eye = smoothstep(0.38, 0.18, ed) * step(0.45, abs(N.z));
+  col = mix(col, vec3(0.03, 0.03, 0.05), eye);
+  vec3 L = normalize(vec3(0.25, 0.85, 0.45));
+  float diff = 0.58 + 0.48 * max(dot(N, L), 0.0);
+  float rim = pow(1.0 - abs(dot(N, vec3(0.0, 0.0, 1.0))), 2.0) * 0.12;
+  col *= diff; col += rim;
+  float fogF = 1.0 - exp(-0.028 * vFog);
+  col = mix(col, uFogColor, clamp(fogF, 0.0, 1.0));
+  gl_FragColor = vec4(col, 1.0);
+}`;
+
+const SAND_VERT = `
+varying vec2 vUv; varying float vFog;
+void main(){ vUv = uv; vec4 wp = modelMatrix * vec4(position,1.0); vec4 mv = viewMatrix * wp; vFog = -mv.z; gl_Position = projectionMatrix * mv; }`;
+const SAND_FRAG = `
+uniform float uTime; uniform vec3 uFogColor;
+varying vec2 vUv; varying float vFog;
+float caust(vec2 p, float t){
+  float c = 0.0;
+  c += sin(p.x * 9.0 + t * 0.9) * sin(p.y * 7.0 - t * 0.7);
+  c += sin((p.x + p.y) * 12.0 - t * 1.1) * 0.6;
+  c += sin(length(p - vec2(0.5)) * 22.0 - t * 1.3) * 0.4;
+  return pow(max(c * 0.33 + 0.5, 0.0), 3.0);
+}
+void main(){
+  vec2 p = vUv * vec2(7.0, 4.0);
+  float grain = fract(sin(dot(floor(vUv * vec2(320.0, 180.0)), vec2(12.9898, 78.233))) * 43758.5453);
+  vec3 sand = mix(vec3(0.62, 0.54, 0.38), vec3(0.78, 0.69, 0.50), grain * 0.35 + vUv.y * 0.2);
+  float ca = caust(p * 0.6, uTime) + caust(p * 1.3 + 3.1, uTime * 1.2) * 0.6;
+  vec3 col = sand + vec3(0.55, 0.75, 0.72) * ca * 0.55;
+  col *= 0.75 + 0.25 * vUv.y;
+  float fogF = 1.0 - exp(-0.045 * vFog);
+  col = mix(col, uFogColor, clamp(fogF, 0.0, 1.0));
+  gl_FragColor = vec4(col, 1.0);
+}`;
+
+const BG_FRAG = `
+uniform float uTime; uniform float uSeedOff;
+varying vec2 vUv; varying float vFog;
+float caust(vec2 p, float t){
+  float c = sin(p.x*6.0+t)*sin(p.y*5.0-t*0.8) + sin((p.x+p.y)*9.0-t)*0.5;
+  return pow(max(c*0.33+0.5,0.0),3.0);
+}
+void main(){
+  vec3 deep = vec3(0.015, 0.10, 0.16);
+  vec3 shallow = vec3(0.06, 0.32, 0.38);
+  vec3 col = mix(deep, shallow, pow(vUv.y, 1.4));
+  col += vec3(0.10, 0.22, 0.20) * caust(vUv * vec2(5.0,3.0) + uSeedOff, uTime*0.6) * vUv.y;
+  float vig = length(vUv - vec2(0.5, 0.45));
+  col *= 1.0 - 0.35 * vig;
+  gl_FragColor = vec4(col, 1.0);
+}`;
+
+const PLANT_VERT = `
+uniform float uTime;
+attribute float iPhase;
+varying vec2 vUv; varying float vFog;
+void main(){
+  vUv = uv;
+  vec3 p = position;
+  float bend = pow(uv.y, 2.0);
+  p.x += sin(uTime * 0.9 + iPhase * 6.2831 + uv.y * 2.0) * bend * 0.28;
+  p.z += cos(uTime * 0.7 + iPhase * 4.0) * bend * 0.12;
+  vec4 world = modelMatrix * instanceMatrix * vec4(p, 1.0);
+  vec4 mv = viewMatrix * world;
+  vFog = -mv.z;
+  gl_Position = projectionMatrix * mv;
+}`;
+const PLANT_FRAG = `
+uniform vec3 uFogColor;
+varying vec2 vUv; varying float vFog;
+void main(){
+  vec3 col = mix(vec3(0.05, 0.22, 0.10), vec3(0.25, 0.55, 0.28), vUv.y);
+  col *= 0.8 + 0.2 * sin(vUv.y * 20.0);
+  float fogF = 1.0 - exp(-0.028 * vFog);
+  col = mix(col, uFogColor, clamp(fogF, 0.0, 1.0));
+  gl_FragColor = vec4(col, 1.0);
+}`;
+
+const BUBBLE_VERT = `
+uniform float uTime; uniform float uScale;
+attribute vec4 aSeed;
+varying float vA;
+void main(){
+  vec3 p = position;
+  float h = 7.5;
+  float y = mod(p.y + uTime * (0.35 + aSeed.w * 0.5) + aSeed.x * h, h);
+  vec3 q = vec3(p.x + sin(uTime * 1.2 + aSeed.y * 6.2831 + y) * 0.18, y - 0.4, p.z);
+  vA = 0.25 + 0.55 * aSeed.z;
+  vec4 mv = modelViewMatrix * vec4(q, 1.0);
+  gl_PointSize = (3.0 + aSeed.z * 7.0) * uScale * (10.0 / -mv.z);
+  gl_Position = projectionMatrix * mv;
+}`;
+const BUBBLE_FRAG = `
+varying float vA;
+void main(){
+  vec2 d = gl_PointCoord - 0.5; float r = dot(d,d);
+  if (r > 0.25) discard;
+  float ring = smoothstep(0.25, 0.18, r) - smoothstep(0.12, 0.02, r);
+  gl_FragColor = vec4(vec3(0.75, 0.92, 0.95), vA * (0.35 + ring));
+}`;
+
+const RAY_FRAG = `
+varying vec2 vUv; varying float vFog;
+uniform float uTime; uniform float iPhaseF;
+void main(){
+  float a = pow(vUv.y, 1.6) * (1.0 - abs(vUv.x - 0.5) * 2.0);
+  a *= 0.10 + 0.04 * sin(uTime * 0.4 + iPhaseF * 6.2831);
+  gl_FragColor = vec4(vec3(0.65, 0.85, 0.80), a);
+}`;
+const RAY_VERT = `
+attribute float iPhase;
+varying vec2 vUv; varying float vFog; varying float iPhaseF;
+void main(){ vUv = uv; iPhaseF = iPhase; vec4 wp = modelMatrix * instanceMatrix * vec4(position,1.0); vec4 mv = viewMatrix * wp; vFog=-mv.z; gl_Position = projectionMatrix * mv; }`;
+// ray frag needs iPhaseF varying: patch via separate frag below
+
 export default {
   id: 'aquarium',
   async create(canvas, ctx) {
     const { THREE } = ctx;
     const rng = ctx.rng;
-    const reduced = !!ctx.reducedMotion;
     const quality = ctx.quality || 'medium';
-    const timeU = { value: 0 };
-    const speedScale = reduced ? 0.10 : 1;
+    const cfg = Q[quality] || Q.medium;
+    const reduced = !!ctx.reducedMotion;
+    const speedFactor = reduced ? 0.12 : 1;
 
-    const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
-    renderer.setPixelRatio(ctx.pixelRatio || 1);
-    renderer.setClearColor(0x07293d, 1);
-    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false, powerPreference: 'high-performance' });
+    renderer.setClearColor(new THREE.Color(0.035, 0.16, 0.22), 1);
+    renderer.setPixelRatio(ctx.pixelRatio);
+    renderer.autoClear = true;
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x07293d);
-    scene.fog = new THREE.FogExp2(0x0a354d, 0.032);
+    const fogColor = new THREE.Color(0.035, 0.16, 0.22);
+    scene.fog = new THREE.FogExp2(fogColor.getHex(), 0.028);
 
-    const camera = new THREE.PerspectiveCamera(55, 16 / 9, 0.1, 120);
-    camera.position.set(0, 2.5, 13);
+    const camera = new THREE.PerspectiveCamera(52, 16 / 9, 0.1, 100);
+    camera.position.set(0, 2.8, 14);
 
-    scene.add(new THREE.AmbientLight(0x8fc8e8, 0.75));
-    const dir = new THREE.DirectionalLight(0xbfeaff, 1.6);
-    dir.position.set(4, 12, 6);
-    scene.add(dir);
-    const fill = new THREE.DirectionalLight(0x2a7aaa, 0.5);
-    fill.position.set(-6, 4, -4);
-    scene.add(fill);
+    const seedOff = rng() * 10;
+    const uniformsList = [];
+    const mkU = (u) => { uniformsList.push(u); return u; };
 
-    const BOUNDS = { x: 11, yMin: -0.6, yMax: 8.5, z: 5.5 };
-    const obstacles = [
-      { x: -6.5, y: -1.4, z: -2.5, r: 2.0 },
-      { x: 5.5, y: -1.6, z: -3.0, r: 2.4 },
-      { x: 0.5, y: -1.7, z: 2.5, r: 1.5 },
+    // background wall
+    const bgUni = mkU({ uTime: { value: 0 }, uSeedOff: { value: seedOff } });
+    const bgMat = new THREE.ShaderMaterial({ uniforms: bgUni, vertexShader: SAND_VERT, fragmentShader: BG_FRAG, depthWrite: false, fog: false });
+    const bgGeo = new THREE.PlaneGeometry(60, 36);
+    const bg = new THREE.Mesh(bgGeo, bgMat);
+    bg.position.set(0, 4, -9.5); bg.renderOrder = -2; bg.frustumCulled = false;
+    scene.add(bg);
+
+    // sand floor
+    const sandUni = mkU({ uTime: { value: 0 }, uFogColor: { value: new THREE.Color(0.035, 0.16, 0.22) } });
+    const sandMat = new THREE.ShaderMaterial({ uniforms: sandUni, vertexShader: SAND_VERT, fragmentShader: SAND_FRAG, fog: false });
+    const sandGeo = new THREE.PlaneGeometry(70, 38, 1, 1);
+    const sand = new THREE.Mesh(sandGeo, sandMat);
+    sand.rotation.x = -Math.PI / 2; sand.position.set(0, -0.55, 3);
+    scene.add(sand);
+
+    // rocks (obstacles)
+    const rockGeo = new THREE.IcosahedronGeometry(1, 1);
+    // jitter rock vertices deterministically from rng
+    {
+      const p = rockGeo.getAttribute('position');
+      for (let i = 0; i < p.count; i++) {
+        const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+        const h = Math.sin(x * 12.9898 + y * 78.233 + z * 37.719) * 43758.5453;
+        const j = 0.88 + (h - Math.floor(h)) * 0.24;
+        p.setXYZ(i, x * j, y * j * 0.62, z * j);
+      }
+      rockGeo.computeVertexNormals();
+    }
+    const rockMat = new THREE.MeshLambertMaterial({ color: 0x5a6670 });
+    const rocks = new THREE.InstancedMesh(rockGeo, rockMat, 7);
+    const obstacles = [];
+    const dummy = new THREE.Object3D();
+    const rockDefs = [];
+    for (let i = 0; i < 7; i++) {
+      const x = -10 + rng() * 20, z = -5 + rng() * 7, s = 0.6 + rng() * 1.1;
+      rockDefs.push({ x, z, s });
+      dummy.position.set(x, -0.45, z); dummy.scale.set(s, s * 0.7, s);
+      dummy.rotation.set(rng() * 0.4, rng() * Math.PI, 0); dummy.updateMatrix();
+      rocks.setMatrixAt(i, dummy.matrix);
+      if (i < 3) obstacles.push({ x, y: 0.4, z, r: s + 0.7 });
+    }
+    rocks.instanceMatrix.needsUpdate = true;
+    scene.add(rocks);
+    // soft ambient + directional via Lambert needs lights
+    scene.add(new THREE.AmbientLight(0x88aabb, 1.2));
+    const dir = new THREE.DirectionalLight(0xdfffee, 1.6); dir.position.set(3, 10, 6); scene.add(dir);
+
+    // plants
+    const plantGeo = bladeGeometry(THREE);
+    const plantCount = cfg.plants;
+    const pPhase = new Float32Array(plantCount);
+    for (let i = 0; i < plantCount; i++) pPhase[i] = rng();
+    plantGeo.setAttribute('iPhase', new THREE.InstancedBufferAttribute(pPhase, 1));
+    const plantUni = mkU({ uTime: { value: 0 }, uFogColor: { value: new THREE.Color(0.035, 0.16, 0.22) } });
+    const plantMat = new THREE.ShaderMaterial({ uniforms: plantUni, vertexShader: PLANT_VERT, fragmentShader: PLANT_FRAG, side: THREE.DoubleSide, fog: false });
+    const plants = new THREE.InstancedMesh(plantGeo, plantMat, plantCount);
+    for (let i = 0; i < plantCount; i++) {
+      const x = -12 + rng() * 24, z = -7 + rng() * 10, s = 0.8 + rng() * 1.6;
+      dummy.position.set(x, -0.55, z); dummy.scale.set(1, s, 1);
+      dummy.rotation.set(0, rng() * Math.PI, 0); dummy.updateMatrix();
+      plants.setMatrixAt(i, dummy.matrix);
+    }
+    plants.instanceMatrix.needsUpdate = true;
+    scene.add(plants);
+
+    // god rays as instanced planes
+    const rayGeo = new THREE.PlaneGeometry(2.6, 16);
+    const rayCount = cfg.rays;
+    const rPhase = new Float32Array(rayCount);
+    for (let i = 0; i < rayCount; i++) rPhase[i] = rng();
+    rayGeo.setAttribute('iPhase', new THREE.InstancedBufferAttribute(rPhase, 1));
+    const RAY_FRAG2 = `
+uniform float uTime;
+varying vec2 vUv; varying float vPhase;
+void main(){
+  float core = 1.0 - abs(vUv.x - 0.5) * 2.0;
+  float a = pow(max(core, 0.0), 1.8) * pow(vUv.y, 1.3) * (0.16 + 0.05 * sin(uTime * 0.35 + vPhase * 6.2831));
+  gl_FragColor = vec4(vec3(0.70, 0.90, 0.84), a);
+}`;
+    const RAY_VERT2 = `
+attribute float iPhase;
+varying vec2 vUv; varying float vPhase;
+void main(){ vUv = uv; vPhase = iPhase; vec4 wp = modelMatrix * instanceMatrix * vec4(position,1.0); gl_Position = projectionMatrix * viewMatrix * wp; }`;
+    const rayUni = mkU({ uTime: { value: 0 } });
+    const rayMat = new THREE.ShaderMaterial({ uniforms: rayUni, vertexShader: RAY_VERT2, fragmentShader: RAY_FRAG2, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false });
+    const rays = new THREE.InstancedMesh(rayGeo, rayMat, rayCount);
+    for (let i = 0; i < rayCount; i++) {
+      dummy.position.set(-8 + i * 3.4 + rng() * 1.5, 5.5, -4 - rng() * 2);
+      dummy.scale.set(1, 1, 1); dummy.rotation.set(0, 0, 0.28 + rng() * 0.12); dummy.updateMatrix();
+      rays.setMatrixAt(i, dummy.matrix);
+    }
+    rays.instanceMatrix.needsUpdate = true; rays.renderOrder = 3; rays.frustumCulled = false;
+    scene.add(rays);
+
+    // fish species
+    const species = [
+      { L: 1.15, H: 0.46, W: 0.22, tail: 0.30, base: [0.98, 0.52, 0.12], belly: [0.99, 0.72, 0.35], accent: [0.15, 0.10, 0.08], pattern: 0, count: cfg.fish[0], centerPhase: rng() * 6.28, depth: -1.2, cruise: 1.55 },
+      { L: 1.35, H: 0.66, W: 0.18, tail: 0.34, base: [0.10, 0.32, 0.85], belly: [0.55, 0.75, 0.95], accent: [0.08, 0.10, 0.30], pattern: 1, count: cfg.fish[1], centerPhase: rng() * 6.28, depth: 1.2, cruise: 1.25 },
+      { L: 1.0, H: 0.30, W: 0.13, tail: 0.26, base: [0.72, 0.80, 0.84], belly: [0.92, 0.95, 0.96], accent: [0.15, 0.45, 0.55], pattern: 2, count: cfg.fish[2], centerPhase: rng() * 6.28, depth: 0.2, cruise: 1.9 },
     ];
-
-    const disposables = [];
-    const track = (o) => { disposables.push(o); return o; };
-
-    // ---------- background gradient wall ----------
-    {
-      const geo = track(new THREE.PlaneGeometry(60, 30));
-      const mat = track(new THREE.ShaderMaterial({
-        fog: false, depthWrite: false,
-        uniforms: { uTime: timeU },
-        vertexShader: `varying vec2 vUv; varying vec3 vWp; void main(){ vUv=uv; vec4 wp=modelMatrix*vec4(position,1.0); vWp=wp.xyz; gl_Position=projectionMatrix*viewMatrix*wp; }`,
-        fragmentShader: `varying vec2 vUv; varying vec3 vWp; uniform float uTime;
-          void main(){
-            vec3 top=vec3(0.10,0.38,0.52); vec3 mid=vec3(0.04,0.22,0.36); vec3 bot=vec3(0.015,0.09,0.16);
-            vec3 c = vUv.y>0.45 ? mix(mid,top,smoothstep(0.45,1.0,vUv.y)) : mix(bot,mid,smoothstep(0.0,0.45,vUv.y));
-            float glow = exp(-pow((vUv.x-0.5)*2.2,2.0)) * exp(-pow((vUv.y-0.85)*2.5,2.0));
-            c += glow*vec3(0.12,0.18,0.16)*(0.85+0.15*sin(uTime*0.2));
-            gl_FragColor=vec4(c,1.0);
-          }`,
-      }));
-      const m = new THREE.Mesh(geo, mat);
-      m.position.set(0, 4, -11);
-      m.renderOrder = -2;
-      scene.add(m);
-    }
-
-    // ---------- sand floor with caustics ----------
-    {
-      const geo = track(new THREE.PlaneGeometry(42, 26, 48, 28));
-      geo.rotateX(-Math.PI / 2);
-      // gentle dunes
-      const pos = geo.attributes.position;
-      for (let i = 0; i < pos.count; i++) {
-        const x = pos.getX(i), z = pos.getZ(i);
-        pos.setY(i, Math.sin(x * 0.35) * 0.18 + Math.cos(z * 0.5) * 0.14 + Math.sin(x * 0.12 + z * 0.2) * 0.22);
-      }
-      geo.computeVertexNormals();
-      const mat = track(new THREE.ShaderMaterial({
-        fog: true,
-        uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { uTime: { value: 0 } }]),
-        vertexShader: `#include <fog_pars_vertex>
-          varying vec3 vWp; varying vec3 vN;
-          void main(){ vN = normalize(normalMatrix*normal); vec4 wp=modelMatrix*vec4(position,1.0); vWp=wp.xyz; vec4 mvPosition=viewMatrix*wp; gl_Position=projectionMatrix*mvPosition;
-          #include <fog_vertex>
-          }`,
-        fragmentShader: `#include <fog_pars_fragment>
-          varying vec3 vWp; varying vec3 vN; uniform float uTime;
-          float hash(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
-          float noise(vec2 p){ vec2 i=floor(p); vec2 f=fract(p); f=f*f*(3.0-2.0*f); return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y); }
-          float caust(vec2 p, float t){
-            vec2 q=p; float c=0.0; float amp=0.55;
-            for(int i=0;i<3;i++){
-              float fi=float(i);
-              q += vec2(sin(q.y*1.4+t*0.7+fi*1.7), cos(q.x*1.3-t*0.6+fi)) * 0.35;
-              c += amp * pow(abs(sin(q.x*1.2+t*0.5)*sin(q.y*1.1-t*0.4)), 3.0);
-              amp*=0.55; q*=1.35;
-            }
-            return c;
-          }
-          void main(){
-            float n = noise(vWp.xz*1.8)*0.5 + noise(vWp.xz*5.0)*0.3;
-            vec3 sand = mix(vec3(0.62,0.53,0.35), vec3(0.82,0.71,0.48), n);
-            sand *= 0.75 + 0.25*vN.y;
-            float ca = caust(vWp.xz*0.55, uTime*0.6);
-            vec3 col = sand*vec3(0.42,0.62,0.70) + ca*vec3(0.40,0.60,0.58)*1.05;
-            // second finer caustic layer
-            col += caust(vWp.xz*1.4+7.0, uTime*0.45+3.0)*vec3(0.10,0.18,0.18);
-            gl_FragColor=vec4(col,1.0);
-            #include <fog_fragment>
-          }`,
-      }));
-      // share time uniform
-      mat.uniforms.uTime = timeU;
-      const m = new THREE.Mesh(geo, mat);
-      m.position.y = -2.3;
-      scene.add(m);
-    }
-
-    // ---------- rocks (obstacles) ----------
-    {
-      const geo = track(new THREE.DodecahedronGeometry(1, 0));
-      const mat = track(new THREE.MeshLambertMaterial({ color: 0x767c6e, roughness: 0.95, flatShading: true }));
-      const count = obstacles.length + 4;
-      const im = new THREE.InstancedMesh(geo, mat, count);
-      const d = new THREE.Object3D();
-      const allObs = [...obstacles,
-        { x: -9, y: -2.0, z: 3, r: 1.1 }, { x: 9, y: -2.0, z: 1, r: 1.3 },
-        { x: -3, y: -2.1, z: -5, r: 0.9 }, { x: 8, y: -2.1, z: -5.5, r: 0.8 }];
-      allObs.forEach((o, i) => {
-        d.position.set(o.x, o.y, o.z);
-        d.scale.set(o.r, o.r * 0.75, o.r * 0.9);
-        d.rotation.set(rng() * 3, rng() * 3, rng() * 3);
-        d.updateMatrix();
-        im.setMatrixAt(i, d.matrix);
-      });
-      im.instanceMatrix.needsUpdate = true;
-      scene.add(im);
-      disposables.push(geo, mat);
-    }
-
-    // coral fans (small cones/spheres cluster) as one instanced mesh
-    {
-      const geo = track(new THREE.ConeGeometry(0.28, 1.1, 6));
-      geo.translate(0, 0.55, 0);
-      const mat = track(new THREE.MeshLambertMaterial({ color: 0xd96a4a, roughness: 0.7, flatShading: true }));
-      const n = quality === 'low' ? 10 : 20;
-      const im = new THREE.InstancedMesh(geo, mat, n);
-      const d = new THREE.Object3D();
+    const fishSystems = [];
+    const fishUniforms = [];
+    for (const sp of species) {
+      const geo = fishGeometry(THREE, sp.L, sp.H, sp.W, sp.tail);
+      const n = sp.count;
+      const phases = new Float32Array(n), freqs = new Float32Array(n);
+      for (let i = 0; i < n; i++) { phases[i] = rng(); freqs[i] = 5.5 + rng() * 3.5; }
+      geo.setAttribute('iPhase', new THREE.InstancedBufferAttribute(phases, 1));
+      geo.setAttribute('iFreq', new THREE.InstancedBufferAttribute(freqs, 1));
+      const uni = { uTime: { value: 0 }, uBase: { value: new THREE.Color(...sp.base) }, uBelly: { value: new THREE.Color(...sp.belly) }, uAccent: { value: new THREE.Color(...sp.accent) }, uPattern: { value: sp.pattern }, uFogColor: { value: new THREE.Color(0.035, 0.16, 0.22) } };
+      fishUniforms.push(uni);
+      const mat = new THREE.ShaderMaterial({ uniforms: uni, vertexShader: FISH_VERT, fragmentShader: FISH_FRAG, fog: false });
+      const mesh = new THREE.InstancedMesh(geo, mat, n);
+      mesh.frustumCulled = false;
+      scene.add(mesh);
+      // boids state
+      const px = new Float32Array(n), py = new Float32Array(n), pz = new Float32Array(n);
+      const vx = new Float32Array(n), vy = new Float32Array(n), vz = new Float32Array(n);
+      const sc = new Float32Array(n);
       for (let i = 0; i < n; i++) {
-        const o = obstacles[i % obstacles.length];
-        d.position.set(o.x + (rng() - 0.5) * 2.2, -1.9, o.z + (rng() - 0.5) * 2.0);
-        d.scale.setScalar(0.6 + rng() * 1.1);
-        d.rotation.set((rng() - 0.5) * 0.5, rng() * 6.28, (rng() - 0.5) * 0.5);
-        d.updateMatrix(); im.setMatrixAt(i, d.matrix);
+        px[i] = -6 + rng() * 12; py[i] = 1.5 + rng() * 4; pz[i] = sp.depth + (rng() - 0.5) * 2.5;
+        const a = rng() * Math.PI * 2;
+        vx[i] = Math.cos(a) * sp.cruise; vz[i] = Math.sin(a) * sp.cruise * 0.4; vy[i] = 0;
+        sc[i] = 0.95 + rng() * 0.55;
       }
-      im.instanceMatrix.needsUpdate = true;
-      scene.add(im);
+      fishSystems.push({ sp, mesh, n, px, py, pz, vx, vy, vz, sc, phases });
     }
 
-    // ---------- kelp / plants ----------
-    let plantMatShader = null;
-    {
-      const geo = track(new THREE.PlaneGeometry(0.55, 3.4, 1, 8));
-      geo.translate(0, 1.7, 0);
-      {
-        const pp = geo.attributes.position, pu = geo.attributes.uv;
-        for (let vi = 0; vi < pp.count; vi++) {
-          const vv = pu.getY(vi);
-          pp.setX(vi, pp.getX(vi) * (1.0 - vv * 0.62) + Math.sin(vv * 2.2) * 0.06);
-        }
-        geo.computeVertexNormals();
+    // bubbles
+    function makePoints(count, isBubble) {
+      const pos = new Float32Array(count * 3), seed = new Float32Array(count * 4);
+      for (let i = 0; i < count; i++) {
+        pos.set([(rng() - 0.5) * 24, rng() * 7.5, -6 + rng() * 9], i * 3);
+        seed.set([rng(), rng(), rng(), rng()], i * 4);
       }
-      const n = quality === 'low' ? 18 : quality === 'high' ? 42 : 30;
-      const phases = new Float32Array(n);
-      for (let i = 0; i < n; i++) phases[i] = rng() * Math.PI * 2;
-      geo.setAttribute('aPhase', new THREE.InstancedBufferAttribute(phases, 1));
-      const mat = track(new THREE.MeshLambertMaterial({ color: 0x2fa653, roughness: 0.8, side: THREE.DoubleSide }));
-      mat.onBeforeCompile = (sh) => {
-        sh.uniforms.uTime = timeU;
-        sh.vertexShader = 'attribute float aPhase;\nuniform float uTime;\nvarying float vShade;\n' + sh.vertexShader.replace('#include <begin_vertex>',
-          `#include <begin_vertex>
-           float swayW = pow(uv.y, 1.6);
-           transformed.x += sin(uTime*0.9 + aPhase + position.y*0.55) * 0.38 * swayW * ${reduced ? '0.4' : '1.0'};
-           transformed.z += cos(uTime*0.7 + aPhase*1.3 + position.y*0.4) * 0.22 * swayW;
-           vShade = uv.y;`);
-        sh.fragmentShader = 'varying float vShade;\n' + sh.fragmentShader.replace('#include <color_fragment>',
-          `#include <color_fragment>
-           diffuseColor.rgb = mix(diffuseColor.rgb*0.55, diffuseColor.rgb*1.25 + vec3(0.04,0.10,0.02), vShade);`);
-        plantMatShader = sh;
-      };
-      const im = new THREE.InstancedMesh(geo, mat, n);
-      const d = new THREE.Object3D();
-      for (let i = 0; i < n; i++) {
-        // cluster near rocks and edges
-        const edge = rng();
-        let x, z;
-        if (edge < 0.5) { x = -10 + rng() * 20; z = -5 + rng() * 3; }
-        else { x = (rng() < 0.5 ? -1 : 1) * (8 + rng() * 3); z = -4 + rng() * 8; }
-        d.position.set(x, -2.25, z);
-        d.rotation.y = rng() * Math.PI;
-        d.scale.set(0.7 + rng() * 0.8, 0.7 + rng() * 1.1, 1);
-        d.updateMatrix(); im.setMatrixAt(i, d.matrix);
-      }
-      im.instanceMatrix.needsUpdate = true;
-      scene.add(im);
-    }
-
-    // ---------- god rays ----------
-    {
-      const rayCount = quality === 'low' ? 3 : 5;
-      const geo = track(new THREE.PlaneGeometry(2.2, 22));
-      const mat = track(new THREE.ShaderMaterial({
-        transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false,
-        uniforms: { uTime: timeU },
-        vertexShader: `varying vec2 vUv; varying float vInst;
-          void main(){ vUv=uv;
-            #ifdef USE_INSTANCING
-              vInst = float(gl_InstanceID);
-              vec4 wp = modelMatrix * instanceMatrix * vec4(position,1.0);
-            #else
-              vInst=0.0; vec4 wp=modelMatrix*vec4(position,1.0);
-            #endif
-            gl_Position=projectionMatrix*viewMatrix*wp; }`,
-        fragmentShader: `varying vec2 vUv; varying float vInst; uniform float uTime;
-          void main(){
-            float edge = sin(vUv.x*3.14159);
-            float vert = pow(vUv.y, 1.6);
-            float flick = 0.75 + 0.25*sin(uTime*0.35 + vInst*2.1);
-            float a = edge*edge * vert * 0.14 * flick;
-            gl_FragColor=vec4(vec3(0.55,0.80,0.90), a);
-          }`,
-      }));
-      const im = new THREE.InstancedMesh(geo, mat, rayCount);
-      const d = new THREE.Object3D();
-      for (let i = 0; i < rayCount; i++) {
-        d.position.set(-7 + i * 3.2 + (rng() - 0.5), 5, -4 + rng() * 2);
-        d.rotation.set(0.12, 0, 0.28);
-        d.scale.set(0.8 + rng() * 0.9, 1, 1);
-        d.updateMatrix(); im.setMatrixAt(i, d.matrix);
-      }
-      im.instanceMatrix.needsUpdate = true;
-      im.renderOrder = 5;
-      scene.add(im);
-    }
-
-    // ---------- plankton particles ----------
-    if (quality !== 'low') {
-      const n = quality === 'high' ? 220 : 130;
-      const positions = new Float32Array(n * 3);
-      const seeds = new Float32Array(n);
-      for (let i = 0; i < n; i++) {
-        positions[i * 3] = (rng() - 0.5) * 24;
-        positions[i * 3 + 1] = -1 + rng() * 10;
-        positions[i * 3 + 2] = (rng() - 0.5) * 12;
-        seeds[i] = rng() * 100;
-      }
-      const geo = track(new THREE.BufferGeometry());
-      geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-      geo.setAttribute('aSeed', new THREE.BufferAttribute(seeds, 1));
-      const mat = track(new THREE.ShaderMaterial({
-        transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-        uniforms: { uTime: timeU },
-        vertexShader: `attribute float aSeed; uniform float uTime; varying float vA;
-          void main(){ vec3 p=position; p.x+=sin(uTime*0.15+aSeed)*0.6; p.y+=sin(uTime*0.1+aSeed*1.7)*0.4;
-            vA=0.35+0.65*fract(aSeed*0.37);
-            vec4 mv=modelViewMatrix*vec4(p,1.0); gl_PointSize = 90.0/max(1.0,-mv.z*18.0); gl_PointSize=clamp(gl_PointSize,1.0,3.5); gl_Position=projectionMatrix*mv; }`,
-        fragmentShader: `varying float vA; void main(){ vec2 c=gl_PointCoord-0.5; float d=length(c); float a=smoothstep(0.5,0.1,d)*0.35*vA; gl_FragColor=vec4(vec3(0.7,0.9,1.0),a); }`,
-      }));
-      const pts = new THREE.Points(geo, mat);
-      pts.renderOrder = 4;
-      scene.add(pts);
-    }
-
-    // ---------- fish geometry builder ----------
-    function buildFishGeometry(len, hgt, wid, tailH) {
-      const NX = 13, NR = 10;
-      const positions = [], uvs = [], indices = [];
-      for (let i = 0; i < NX; i++) {
-        const t = i / (NX - 1); // 0 tail, 1 head
-        const x = (t - 0.5) * len;
-        let f;
-        if (t < 0.45) f = 0.22 + 0.78 * Math.pow(t / 0.45, 0.65);
-        else f = 1 - 0.68 * Math.pow((t - 0.45) / 0.55, 1.4);
-        f = Math.max(0.12, f);
-        for (let j = 0; j <= NR; j++) {
-          const th = (j / NR) * Math.PI * 2;
-          const y = Math.cos(th) * hgt * 0.5 * f;
-          const z = Math.sin(th) * wid * 0.5 * f;
-          positions.push(x, y, z);
-          uvs.push(t, j / NR);
-        }
-      }
-      for (let i = 0; i < NX - 1; i++) for (let j = 0; j < NR; j++) {
-        const a = i * (NR + 1) + j, b = a + NR + 1;
-        indices.push(a, b, a + 1, b, b + 1, a + 1);
-      }
-      // tail fin (flat, XY plane)
-      const base = positions.length / 3;
-      const tx = -len * 0.5;
-      positions.push(tx, 0, 0, -len * 0.82, tailH, 0, -len * 0.74, 0, 0, -len * 0.82, -tailH, 0);
-      uvs.push(0, 0.5, 0, 1, 0, 0.5, 0, 0);
-      indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
-      // dorsal fin
-      const b2 = positions.length / 3;
-      positions.push(len * 0.05, hgt * 0.42, 0, -len * 0.18, hgt * 0.40, 0, len * 0.02, hgt * 0.72, 0);
-      uvs.push(0.55, 0.5, 0.32, 0.5, 0.52, 0.5);
-      indices.push(b2, b2 + 1, b2 + 2);
-      // pectoral fins (small, sides)
-      const b3 = positions.length / 3;
-      positions.push(len * 0.18, -hgt * 0.15, wid * 0.4, len * 0.02, -hgt * 0.38, wid * 0.85, len * 0.22, -hgt * 0.30, wid * 0.55);
-      positions.push(len * 0.18, -hgt * 0.15, -wid * 0.4, len * 0.22, -hgt * 0.30, -wid * 0.55, len * 0.02, -hgt * 0.38, -wid * 0.85);
-      uvs.push(0.68, 0.3, 0.52, 0.3, 0.72, 0.3, 0.68, 0.7, 0.72, 0.7, 0.52, 0.7);
-      indices.push(b3, b3 + 1, b3 + 2, b3 + 3, b3 + 4, b3 + 5);
-
       const g = new THREE.BufferGeometry();
-      g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-      g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-      g.setIndex(indices);
-      g.computeVertexNormals();
+      g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      g.setAttribute('aSeed', new THREE.BufferAttribute(seed, 4));
       return g;
     }
+    const bubUni = mkU({ uTime: { value: 0 }, uScale: { value: 1 } });
+    const bubGeo = makePoints(cfg.bubbles, true);
+    const bubMat = new THREE.ShaderMaterial({ uniforms: bubUni, vertexShader: BUBBLE_VERT, fragmentShader: BUBBLE_FRAG, transparent: true, depthWrite: false, fog: false });
+    const bubbles = new THREE.Points(bubGeo, bubMat); bubbles.frustumCulled = false; bubbles.renderOrder = 5;
+    scene.add(bubbles);
 
-    const speciesDefs = [
-      { len: 1.05, h: 0.38, w: 0.20, tail: 0.30, pattern: 0, colA: [1.0, 0.40, 0.04], colB: [1.0, 0.97, 0.92], colC: [0.15, 0.08, 0.05], speed: 1.15, scale: 1.0 },
-      { len: 0.95, h: 0.62, w: 0.11, tail: 0.34, pattern: 1, colA: [0.82, 0.85, 0.88], colB: [0.10, 0.12, 0.22], colC: [0.95, 0.75, 0.25], speed: 0.85, scale: 1.0 },
-      { len: 1.10, h: 0.46, w: 0.16, tail: 0.28, pattern: 2, colA: [0.12, 0.32, 0.85], colB: [0.98, 0.82, 0.15], colC: [0.05, 0.08, 0.25], speed: 1.35, scale: 1.05 },
-      { len: 0.58, h: 0.24, w: 0.10, tail: 0.16, pattern: 3, colA: [0.75, 0.80, 0.85], colB: [0.10, 0.65, 0.95], colC: [0.95, 0.25, 0.20], speed: 1.6, scale: 1.2 },
-    ];
+    const MOTE_VERT = `
+uniform float uTime; uniform float uScale;
+attribute vec4 aSeed; varying float vA;
+void main(){
+  vec3 p = position;
+  p.x += sin(uTime * 0.15 + aSeed.x * 6.2831) * 0.6;
+  p.y += sin(uTime * 0.10 + aSeed.y * 6.2831) * 0.4;
+  vA = 0.10 + 0.25 * aSeed.z;
+  vec4 mv = modelViewMatrix * vec4(p, 1.0);
+  gl_PointSize = (1.5 + aSeed.w * 2.5) * uScale * (9.0 / -mv.z);
+  gl_Position = projectionMatrix * mv;
+}`;
+    const moteUni = mkU({ uTime: { value: 0 }, uScale: { value: 1 } });
+    const moteGeo = makePoints(cfg.motes, false);
+    const moteMat = new THREE.ShaderMaterial({ uniforms: moteUni, vertexShader: MOTE_VERT, fragmentShader: BUBBLE_FRAG, transparent: true, depthWrite: false, fog: false });
+    const motes = new THREE.Points(moteGeo, moteMat); motes.frustumCulled = false;
+    scene.add(motes);
 
-    const totalFish = quality === 'low' ? 36 : quality === 'high' ? 96 : 64;
-    const fractions = [0.34, 0.22, 0.22, 0.22];
-    const species = [];
+    // boids temps
+    const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _p = new THREE.Vector3(), _s = new THREE.Vector3(), _f = new THREE.Vector3(), _r = new THREE.Vector3(), _u = new THREE.Vector3(0, 1, 0), _rm = new THREE.Matrix4(), _up2 = new THREE.Vector3();
 
-    speciesDefs.forEach((def, si) => {
-      const count = Math.max(4, Math.round(totalFish * fractions[si]));
-      const geo = track(buildFishGeometry(def.len, def.h, def.w, def.tail));
-      const phases = new Float32Array(count);
-      for (let i = 0; i < count; i++) phases[i] = rng() * Math.PI * 2;
-      geo.setAttribute('aPhase', new THREE.InstancedBufferAttribute(phases, 1));
-      const mat = track(new THREE.MeshLambertMaterial({ roughness: 0.55, metalness: 0.08 }));
-      if (def.pattern === 3) mat.emissive.setRGB(0.03, 0.22, 0.32);
-      else mat.emissive.setRGB(def.colA[0] * 0.16, def.colA[1] * 0.16, def.colA[2] * 0.16);
-      mat.onBeforeCompile = (sh) => {
-        sh.uniforms.uTime = timeU;
-        sh.uniforms.uPattern = { value: def.pattern };
-        sh.uniforms.uColA = { value: new THREE.Vector3(...def.colA) };
-        sh.uniforms.uColB = { value: new THREE.Vector3(...def.colB) };
-        sh.uniforms.uColC = { value: new THREE.Vector3(...def.colC) };
-        sh.vertexShader = 'attribute float aPhase;\nuniform float uTime;\nvarying vec2 vFUv;\nvarying vec3 vLocal;\n' + sh.vertexShader.replace('#include <begin_vertex>',
-          `#include <begin_vertex>
-           vFUv = uv; vLocal = position;
-           float tailW = pow(clamp(1.0 - uv.x, 0.0, 1.0), 1.7);
-           float swimFreq = ${ (5.5 * def.speed).toFixed(2) };
-           transformed.z += sin(uTime * swimFreq * ${reduced ? '0.35' : '1.0'} + aPhase + position.x * 2.6) * 0.14 * tailW;
-           transformed.y += sin(uTime * swimFreq * 0.5 + aPhase) * 0.012;`);
-        sh.fragmentShader = 'uniform float uPattern;\nuniform vec3 uColA;\nuniform vec3 uColB;\nuniform vec3 uColC;\nvarying vec2 vFUv;\nvarying vec3 vLocal;\n' + sh.fragmentShader.replace('#include <color_fragment>',
-          `#include <color_fragment>
-           {
-             vec3 base = uColA; vec3 mark = uColB;
-             float u = vFUv.x;
-             if (uPattern < 0.5) {
-               // clown: white bands
-               float band = 0.0;
-               band += smoothstep(0.055,0.035,abs(u-0.80));
-               band += smoothstep(0.045,0.025,abs(u-0.58));
-               band += smoothstep(0.035,0.018,abs(u-0.28));
-               band = clamp(band,0.0,1.0);
-               // black edge around bands approximated by slightly wider dark band
-               float edge = clamp(smoothstep(0.075,0.055,abs(u-0.80))+smoothstep(0.065,0.045,abs(u-0.58)),0.0,1.0);
-               base = mix(base, uColC, edge*0.7);
-               base = mix(base, mark, band);
-               if (u < 0.16) base = mix(base, vec3(0.95,0.55,0.15), 0.4);
-             } else if (uPattern < 1.5) {
-               // angel: dark vertical bars on silver + yellow face tint
-               float bar = 0.0;
-               bar += smoothstep(0.06,0.03,abs(u-0.72));
-               bar += smoothstep(0.05,0.025,abs(u-0.50));
-               bar += smoothstep(0.045,0.02,abs(u-0.30));
-               base = mix(base, mark, clamp(bar,0.0,1.0)*0.9);
-               if (u>0.88) base = mix(base, uColC, 0.55);
-               float eyeBar = smoothstep(0.03,0.012,abs(u-0.86));
-               base = mix(base, vec3(0.05), eyeBar*0.8);
-             } else if (uPattern < 2.5) {
-               // tang: royal blue, yellow tail, dark palette patch
-               if (u < 0.20) base = uColB;
-               float patchF = smoothstep(0.22,0.10,abs(u-0.52)) * step(0.0, vLocal.y);
-               base = mix(base, uColC, patchF*0.55);
-               base = mix(base, vec3(0.55,0.75,1.0), smoothstep(0.15,0.0,abs(vLocal.y+0.02))*0.25);
-             } else {
-               // tetra: silver, neon blue horizontal stripe, red lower rear
-               float side = min(abs(vFUv.y-0.25), abs(vFUv.y-0.75));
-               float stripe = smoothstep(0.07,0.03,side) * step(0.15,u);
-               base = mix(base, uColB, stripe*0.95);
-               if (u<0.38 && vLocal.y<0.0) base = mix(base, uColC, 0.65*(0.38-u));
-               if (u<0.14) base = mix(base, vec3(1.0,0.45,0.35), 0.5);
-             }
-             // belly shading
-             base *= 0.82 + 0.36 * clamp(vLocal.y*2.2+0.5, 0.0, 1.0);
-             // eye dot
-             float eyeSide = min(abs(vFUv.y-0.25), abs(vFUv.y-0.75));
-             float eye = step(abs(u-0.88),0.035) * step(eyeSide,0.045) * step(0.02, vLocal.y);
-             base = mix(base, vec3(0.02,0.02,0.03), eye);
-             diffuseColor.rgb = base;
-           }`);
-      };
-      const im = new THREE.InstancedMesh(geo, mat, count);
-      im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-      scene.add(im);
-
-      // boids state
-      const cx = (rng() - 0.5) * 10, cy = 2 + rng() * 4, cz = (rng() - 0.5) * 5;
-      const fish = [];
-      for (let i = 0; i < count; i++) {
-        fish.push({
-          x: cx + (rng() - 0.5) * 3, y: cy + (rng() - 0.5) * 1.6, z: cz + (rng() - 0.5) * 2,
-          vx: (rng() - 0.5) * 0.6 + (si % 2 === 0 ? 0.7 : -0.7), vy: (rng() - 0.5) * 0.2, vz: (rng() - 0.5) * 0.4,
-          phase: phases[i],
-        });
-      }
-      species.push({ def, mesh: im, fish, count });
-    });
-
-    // ---------- bubbles ----------
-    let bubbleMesh, bubbleData = [];
-    {
-      const n = quality === 'low' ? 28 : quality === 'high' ? 85 : 55;
-      const geo = track(new THREE.SphereGeometry(0.09, 8, 6));
-      const mat = track(new THREE.MeshLambertMaterial({ color: 0xcfefff, transparent: true, opacity: 0.32, roughness: 0.1, metalness: 0.2 }));
-      bubbleMesh = new THREE.InstancedMesh(geo, mat, n);
-      bubbleMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    let camDist = 14, schoolAmp = 5.5;
+    function stepFish(fs, dt, t) {
+      const { sp, n } = fs;
+      const cx = Math.sin(t * 0.11 + sp.centerPhase) * schoolAmp;
+      const cy = 3.4 + Math.sin(t * 0.17 + sp.centerPhase * 1.7) * 1.4;
+      const cz = sp.depth + Math.cos(t * 0.09 + sp.centerPhase) * 2.2;
       for (let i = 0; i < n; i++) {
-        bubbleData.push({
-          x: (rng() - 0.5) * 20, y: -2 + rng() * 11, z: (rng() - 0.5) * 9,
-          s: 0.5 + rng() * 1.3, speed: 0.7 + rng() * 0.9, wob: rng() * Math.PI * 2,
-        });
-      }
-      scene.add(bubbleMesh);
-    }
-
-    // dummy for matrix composition
-    const dummy = new THREE.Object3D();
-    const fwd = new THREE.Vector3(), tmpQ = new THREE.Quaternion(), m4 = new THREE.Matrix4();
-    const bx = new THREE.Vector3(), by = new THREE.Vector3(), bz = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0);
-
-    let lastNow = null;
-    let elapsed = 0;
-
-    function updateFish(dt, t) {
-      if (dt <= 0) dt = 0.016;
-      const dtC = Math.min(dt, 0.05);
-      for (const sp of species) {
-        const { fish, def } = sp;
-        const maxSpeed = def.speed * 1.35 * speedScale;
-        const minSpeed = def.speed * 0.55 * speedScale;
-        // school centre
-        let cx = 0, cy = 0, cz = 0;
-        for (const f of fish) { cx += f.x; cy += f.y; cz += f.z; }
-        cx /= fish.length; cy /= fish.length; cz /= fish.length;
-        for (let i = 0; i < fish.length; i++) {
-          const f = fish[i];
-          let ax = 0, ay = 0, az = 0;
-          let nCount = 0, avx = 0, avy = 0, avz = 0, apx = 0, apy = 0, apz = 0;
-          for (let j = 0; j < fish.length; j++) {
-            if (j === i) continue;
-            const o = fish[j];
-            const dx = f.x - o.x, dy = f.y - o.y, dz = f.z - o.z;
-            const d2 = dx * dx + dy * dy + dz * dz;
-            if (d2 < 9 && d2 > 0.0001) {
-              nCount++; avx += o.vx; avy += o.vy; avz += o.vz; apx += o.x; apy += o.y; apz += o.z;
-              if (d2 < 1.1) { const inv = 1 / Math.max(d2, 0.08); ax += dx * inv * 0.55; ay += dy * inv * 0.55; az += dz * inv * 0.55; }
-            }
+        let ax = 0, ay = 0, az = 0;
+        let nbx = 0, nby = 0, nbz = 0, avx = 0, avy = 0, avz = 0, cnt = 0;
+        for (let j = 0; j < n; j++) {
+          if (j === i) continue;
+          const dx = fs.px[j] - fs.px[i], dy = fs.py[j] - fs.py[i], dz = fs.pz[j] - fs.pz[i];
+          const d2 = dx * dx + dy * dy + dz * dz;
+          if (d2 < 9) {
+            cnt++; nbx += fs.px[j]; nby += fs.py[j]; nbz += fs.pz[j]; avx += fs.vx[j]; avy += fs.vy[j]; avz += fs.vz[j];
+            if (d2 < 1.1 && d2 > 1e-6) { const d = Math.sqrt(d2); ax -= (dx / d) * (1.05 - d) * 2.4; ay -= (dy / d) * (1.05 - d) * 2.4; az -= (dz / d) * (1.05 - d) * 2.4; }
           }
-          if (nCount > 0) {
-            // alignment
-            ax += ((avx / nCount) - f.vx) * 0.55;
-            ay += ((avy / nCount) - f.vy) * 0.55;
-            az += ((avz / nCount) - f.vz) * 0.55;
-            // cohesion local
-            ax += ((apx / nCount) - f.x) * 0.12;
-            ay += ((apy / nCount) - f.y) * 0.12;
-            az += ((apz / nCount) - f.z) * 0.12;
-          }
-          // school centre gentle pull + wander (deterministic sin)
-          ax += (cx - f.x) * 0.03 + Math.sin(t * 0.31 + f.phase) * 0.06;
-          ay += (cy - f.y) * 0.03 + Math.sin(t * 0.23 + f.phase * 1.7) * 0.03;
-          az += (cz - f.z) * 0.03 + Math.cos(t * 0.27 + f.phase) * 0.06;
-          // wandering target drifts slowly
-          const wx = Math.sin(t * 0.07 * speedScale + sp.def.pattern * 2.1) * 6;
-          const wy = 3.2 + Math.sin(t * 0.09 * speedScale + sp.def.pattern) * 1.6;
-          const wz = Math.cos(t * 0.06 * speedScale + sp.def.pattern * 1.3) * 1.7;
-          ax += (wx - f.x) * 0.025; ay += (wy - f.y) * 0.04; az += (wz - f.z) * 0.025 - f.vz * 0.18;
-          // wall avoidance (soft steering, margin 2)
-          const M = 2.2;
-          if (f.x > BOUNDS.x - M) ax -= (f.x - (BOUNDS.x - M)) * 1.4;
-          if (f.x < -BOUNDS.x + M) ax += ((-BOUNDS.x + M) - f.x) * 1.4;
-          if (f.y > BOUNDS.yMax - M) ay -= (f.y - (BOUNDS.yMax - M)) * 1.2;
-          if (f.y < BOUNDS.yMin + M) ay += ((BOUNDS.yMin + M) - f.y) * 1.2;
-          if (f.z > BOUNDS.z - M) az -= (f.z - (BOUNDS.z - M)) * 1.4;
-          if (f.z < -BOUNDS.z + M) az += ((-BOUNDS.z + M) - f.z) * 1.4;
-          // obstacle avoidance
-          for (const o of obstacles) {
-            const dx = f.x - o.x, dy = f.y - (o.y + 0.6), dz = f.z - o.z;
-            const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
-            const safe = o.r + 1.3;
-            if (d < safe && d > 0.001) { const s = (safe - d) / safe * 3.2; ax += (dx / d) * s; ay += (dy / d) * s + 0.35 * s; az += (dz / d) * s; }
-          }
-          f.vx += ax * dtC; f.vy += ay * dtC; f.vz += az * dtC;
-          // clamp vertical
-          f.vy = Math.max(-0.55, Math.min(0.55, f.vy));
-          const sp2 = Math.sqrt(f.vx * f.vx + f.vy * f.vy + f.vz * f.vz) || 0.001;
-          const clamped = Math.max(minSpeed, Math.min(maxSpeed, sp2));
-          const k = clamped / sp2;
-          f.vx *= k; f.vy *= k; f.vz *= k;
-          f.x += f.vx * dtC; f.y += f.vy * dtC; f.z += f.vz * dtC;
-          // hard clamp inside bounds
-          f.x = Math.max(-BOUNDS.x, Math.min(BOUNDS.x, f.x));
-          f.y = Math.max(BOUNDS.yMin, Math.min(BOUNDS.yMax, f.y));
-          f.z = Math.max(-BOUNDS.z, Math.min(BOUNDS.z, f.z));
         }
-        // write matrices
-        for (let i = 0; i < fish.length; i++) {
-          const f = fish[i];
-          dummy.position.set(f.x, f.y, f.z);
-          fwd.set(f.vx, f.vy, f.vz).normalize();
-          bx.copy(fwd);
-          bz.crossVectors(bx, UP);
-          if (bz.lengthSq() < 0.001) bz.set(0, 0, 1); else bz.normalize();
-          by.crossVectors(bz, bx).normalize();
-          m4.makeBasis(bx, by, bz);
-          tmpQ.setFromRotationMatrix(m4);
-          dummy.quaternion.copy(tmpQ);
-          const sc = sp.def.scale * (0.9 + 0.18 * Math.sin(f.phase));
-          dummy.scale.set(sc, sc, sc);
-          dummy.updateMatrix();
-          sp.mesh.setMatrixAt(i, dummy.matrix);
+        if (cnt) {
+          ax += ((nbx / cnt - fs.px[i]) * 0.35 + (avx / cnt - fs.vx[i]) * 0.55);
+          ay += ((nby / cnt - fs.py[i]) * 0.35 + (avy / cnt - fs.vy[i]) * 0.55);
+          az += ((nbz / cnt - fs.pz[i]) * 0.35 + (avz / cnt - fs.vz[i]) * 0.55);
         }
-        sp.mesh.instanceMatrix.needsUpdate = true;
+        ax += (cx - fs.px[i]) * 0.22; ay += (cy - fs.py[i]) * 0.22; az += (cz - fs.pz[i]) * 0.22;
+        // wander
+        ax += Math.sin(t * 0.6 + fs.phases[i] * 12.0) * 0.25;
+        ay += Math.sin(t * 0.45 + fs.phases[i] * 9.0) * 0.12;
+        // walls
+        if (fs.px[i] > BOUNDS.x - 1.5) ax -= (fs.px[i] - (BOUNDS.x - 1.5)) * 2.0;
+        if (fs.px[i] < -BOUNDS.x + 1.5) ax += (-BOUNDS.x + 1.5 - fs.px[i]) * 2.0;
+        if (fs.py[i] > BOUNDS.yMax - 1) ay -= (fs.py[i] - (BOUNDS.yMax - 1)) * 2.0;
+        if (fs.py[i] < BOUNDS.yMin + 1) ay += (BOUNDS.yMin + 1 - fs.py[i]) * 2.0;
+        if (fs.pz[i] > BOUNDS.z - 1) az -= (fs.pz[i] - (BOUNDS.z - 1)) * 2.0;
+        if (fs.pz[i] < -BOUNDS.z + 1) az += (-BOUNDS.z + 1 - fs.pz[i]) * 2.0;
+        // obstacles
+        for (const o of obstacles) {
+          const dx = fs.px[i] - o.x, dy = fs.py[i] - o.y, dz = fs.pz[i] - o.z;
+          const d2 = dx * dx + dy * dy + dz * dz, rr = o.r + 0.6;
+          if (d2 < rr * rr && d2 > 1e-5) { const d = Math.sqrt(d2); const f = (rr - d) * 3.0 / d; ax += dx * f; ay += Math.abs(dy) * f * 0.5 + 0.4 * f; az += dz * f; }
+        }
+        fs.vx[i] += ax * dt; fs.vy[i] += ay * dt; fs.vz[i] += az * dt;
+        // clamp speed
+        const sp2 = fs.vx[i] * fs.vx[i] + fs.vy[i] * fs.vy[i] + fs.vz[i] * fs.vz[i];
+        const cruise = sp.cruise * (reduced ? 0.35 : 1);
+        const maxS = cruise * 1.7, minS = cruise * 0.55;
+        if (sp2 > maxS * maxS) { const k = maxS / Math.sqrt(sp2); fs.vx[i] *= k; fs.vy[i] *= k; fs.vz[i] *= k; }
+        else if (sp2 < minS * minS && sp2 > 1e-6) { const k = minS / Math.sqrt(sp2); fs.vx[i] *= k; fs.vy[i] *= k; fs.vz[i] *= k; }
+        fs.vy[i] = Math.max(-cruise * 0.45, Math.min(cruise * 0.45, fs.vy[i]));
+        fs.px[i] += fs.vx[i] * dt; fs.py[i] += fs.vy[i] * dt; fs.pz[i] += fs.vz[i] * dt;
+        // hard clamp inside tank
+        fs.px[i] = Math.max(-BOUNDS.x, Math.min(BOUNDS.x, fs.px[i]));
+        fs.py[i] = Math.max(BOUNDS.yMin, Math.min(BOUNDS.yMax, fs.py[i]));
+        fs.pz[i] = Math.max(-BOUNDS.z, Math.min(BOUNDS.z, fs.pz[i]));
       }
+      // write matrices
+      for (let i = 0; i < n; i++) {
+        _p.set(fs.px[i], fs.py[i], fs.pz[i]);
+        _f.set(fs.vx[i], fs.vy[i], fs.vz[i]);
+        if (_f.lengthSq() < 1e-6) _f.set(1, 0, 0); _f.normalize();
+        _r.crossVectors(_u, _f);
+        if (_r.lengthSq() < 1e-6) _r.set(0, 0, 1); _r.normalize();
+        _up2.crossVectors(_f, _r);
+        _rm.makeBasis(_f, _up2, _r);
+        _q.setFromRotationMatrix(_rm);
+        const s = fs.sc[i];
+        _s.set(s, s, s);
+        _m.compose(_p, _q, _s);
+        fs.mesh.setMatrixAt(i, _m);
+      }
+      fs.mesh.instanceMatrix.needsUpdate = true;
     }
 
-    function updateBubbles(dt, t) {
-      for (let i = 0; i < bubbleData.length; i++) {
-        const b = bubbleData[i];
-        b.y += b.speed * speedScale * dt * 1.1;
-        if (b.y > 9.5) b.y = -2.1;
-        const x = b.x + Math.sin(t * 1.1 + b.wob) * 0.18 * (reduced ? 0.3 : 1);
-        dummy.position.set(x, b.y, b.z);
-        dummy.quaternion.identity();
-        dummy.scale.setScalar(b.s * (0.8 + 0.25 * Math.sin(t * 2 + b.wob)));
-        dummy.updateMatrix();
-        bubbleMesh.setMatrixAt(i, dummy.matrix);
-      }
-      bubbleMesh.instanceMatrix.needsUpdate = true;
-    }
-
-    function applyTime(tSec, dt) {
-      timeU.value = reduced ? tSec * 0.15 : tSec;
-      updateFish(dt, tSec);
-      updateBubbles(dt, tSec);
-      const camT = tSec * (reduced ? 0.35 : 1);
-      camera.position.x = Math.sin(camT * 0.075) * (reduced ? 0.7 : 1.7);
-      camera.position.y = 2.6 + Math.sin(camT * 0.055) * (reduced ? 0.25 : 0.65);
-      camera.position.z = 13 + Math.cos(camT * 0.045) * 0.7;
-      camera.lookAt(Math.sin(camT * 0.05) * 0.8, 2.6, -1.5);
+    let handle = 0, lastNow = null, simT = 0;
+    function update(now) {
+      const dtRaw = lastNow === null ? 1 / 60 : Math.min(0.05, Math.max(0, (now - lastNow) / 1000));
+      lastNow = now;
+      const dt = dtRaw * speedFactor;
+      simT += dt;
+      const t = simT;
+      for (const u of uniformsList) { /* set below individually */ }
+      bgUni.uTime.value = t; sandUni.uTime.value = t; plantUni.uTime.value = t; rayUni.uTime.value = t; bubUni.uTime.value = t; moteUni.uTime.value = t;
+      // bubble/mote speed already via uTime; in reduced motion t advances slowly, good
+      for (const fu of fishUniforms) fu.uTime.value = t * 3.2;
+      for (const fs of fishSystems) stepFish(fs, Math.max(dt, 0.0001), t);
+      camera.position.x = Math.sin(t * 0.07) * 1.4;
+      camera.position.y = 2.8 + Math.sin(t * 0.05 + 1.3) * 0.45;
+      camera.position.z = camDist + Math.sin(t * 0.04) * 0.6;
+      camera.lookAt(Math.sin(t * 0.06) * 0.6, 2.9, -1);
       renderer.render(scene, camera);
     }
+    const frame = (now) => { update(now); handle = ctx.clock.requestFrame(frame); };
 
-    // initial placement
-    applyTime(0, 0.016);
-
-    if (renderer.compileAsync) { try { await renderer.compileAsync(scene, camera); } catch (e) { /* ignore */ } }
-    // re-render after compile so first stepped frame is correct
-    lastNow = null;
-
-    let handle = 0;
-    let running = false;
-    const frame = (now) => {
-      if (!running) return;
-      handle = ctx.clock.requestFrame(frame);
-      const dt = lastNow === null ? 1 / 60 : (now - lastNow) / 1000;
-      lastNow = now;
-      elapsed += Math.min(dt, 0.1) * 1; // dt already real seconds
-      // elapsed derived from now for determinism: use now directly
-      const tSec = now / 1000;
-      // use stepped dt (clamped) but time from now ensures same seed+time = same shader time
-      applyTime(tSec, dt);
-    };
+    try { if (renderer.compileAsync) await renderer.compileAsync(scene, camera); } catch (e) { /* ignore */ }
+    // initial matrices
+    for (const fs of fishSystems) stepFish(fs, 0.0001, 0);
 
     return {
-      start() { if (!running) { running = true; lastNow = null; handle = ctx.clock.requestFrame(frame); } },
-      stop() { running = false; if (handle) ctx.clock.cancelFrame(handle); handle = 0; },
+      start() { if (!handle) { lastNow = null; handle = ctx.clock.requestFrame(frame); } },
+      stop() { if (handle) ctx.clock.cancelFrame(handle); handle = 0; },
       resize(w, h) {
-        renderer.setPixelRatio(ctx.pixelRatio || 1);
         renderer.setSize(w, h, false);
         camera.aspect = w / h; camera.updateProjectionMatrix();
+        camDist = camera.aspect >= 1 ? 14 : (camera.aspect < 0.7 ? 21 : 17);
+        schoolAmp = camera.aspect >= 1 ? 5.5 : (camera.aspect < 0.7 ? 2.4 : 3.8);
+        const s = ctx.pixelRatio * Math.max(0.7, Math.min(w, h) / 700);
+        bubUni.uScale.value = s; moteUni.uScale.value = s;
+        update(ctx.clock.now());
       },
       dispose() {
-        running = false; if (handle) ctx.clock.cancelFrame(handle); handle = 0;
-        scene.traverse((obj) => {
-          if (obj.isInstancedMesh && obj.dispose) obj.dispose();
-          if (obj.geometry) obj.geometry.dispose();
-          if (obj.material) { (Array.isArray(obj.material) ? obj.material : [obj.material]).forEach(m => { for (const k in m) { const v = m[k]; if (v && v.isTexture) v.dispose(); } m.dispose(); }); }
+        if (handle) { ctx.clock.cancelFrame(handle); handle = 0; }
+        scene.traverse((o) => {
+          if (o.isInstancedMesh && o.dispose) o.dispose();
+          if (o.geometry) o.geometry.dispose();
+          if (o.material) { const ms = Array.isArray(o.material) ? o.material : [o.material]; for (const m of ms) { for (const k in m) { const v = m[k]; if (v && v.isTexture) v.dispose(); } m.dispose(); } }
         });
-        // ensure tracked items disposed (traverse covers meshes; points too)
-        for (const d of disposables) { try { if (d && d.dispose && !d._disposed) d.dispose(); } catch (e) {} }
         renderer.dispose();
       },
-      renderAt(seconds) { applyTime(seconds, 1 / 60); },
-      stats() { return { quality, fish: species.reduce((a, s) => a + s.count, 0), species: species.length, bubbles: bubbleData.length, reduced }; },
+      stats() { return { quality, fish: cfg.fish, plants: plantCount, bubbles: cfg.bubbles }; },
     };
   },
 };

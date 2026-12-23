@@ -52,7 +52,7 @@ class PluginTest extends Base
         'aquarium' => ['Aquarium (Opus)', true],
         'aquarium-astra' => ['Aquarium (Astra)', true],
         'aquarium-fable' => ['Aquarium (Fable)', true],
-        'aquarium-glm' => ['Aquarium (GLM)', true],
+        'aquarium-glm' => ['Aquarium (GLM)', false],
         'aquarium-muse' => ['Aquarium (Muse)', false],
     ];
 
@@ -127,6 +127,7 @@ class PluginTest extends Base
             $this->assertSame([], $entry['errors'], $entry['id']);
             $this->assertSame([], $entry['warnings'], $entry['id']);
             $this->assertNotEmpty($entry['meta']['model'], $entry['id']);
+            $this->assertSame('v2', $entry['meta']['eval'], $entry['id'].': one eval version, so the scores compare');
             $this->assertSame($entry['meta']['score'] >= 60, $entry['rotation'], $entry['id']);
         }
     }

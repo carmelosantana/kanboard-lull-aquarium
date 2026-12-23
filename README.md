@@ -9,7 +9,7 @@ textures are downloaded, and the same seed always gives the same tank.
 
 The plugin holds one aquarium per AI model, all built from the same brief. This page describes the first one,
 **Aquarium (Opus)**. The others live in `entries/`, each as the exact file blind judges scored in Lull's eval.
-Muse scored under 60, so it plays in rotation only as a favorite.
+GLM and Muse scored under 60, so they play in rotation only as favorites.
 
 ## Install
 

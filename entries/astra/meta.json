@@ -1,13 +1,13 @@
 {
     "model": "GPT-6.3 Astra",
     "tool": "Codex",
-    "date": "2026-12-22",
-    "minutes": 14.5,
+    "date": "2026-12-23",
+    "minutes": 17.5,
     "tokens": {
-        "in": 3801615,
-        "out": 29158
+        "in": 6185039,
+        "out": 34584
     },
-    "eval": "v1",
-    "score": 87.5,
-    "module_sha256": "df75026f33aef80fe3d528ce13991e7ee2220f60d8266cf23a59c0c95b0dcf21"
+    "eval": "v2",
+    "score": 89.3,
+    "module_sha256": "5be09cde1409ba93ff4c060d06d6b159bc598b19cdc55dd21a866728b8edf27f"
 }
